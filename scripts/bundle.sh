@@ -1,18 +1,44 @@
 #!/bin/bash
 # Builds "Range ta chambre.app" with the command line tools only (no Xcode needed).
 # Usage: scripts/bundle.sh [--install]   (--install copies the app to /Applications)
+#
+# Environment (all optional):
+#   RTC_VERSION  CFBundleShortVersionString, e.g. 1.2.0 (default 0.1.0; CI passes the tag)
+#   RTC_BUILD    CFBundleVersion, an increasing integer (default 1; CI passes the run number)
+#   RTC_ARCHS    architectures, e.g. "arm64 x86_64" for a universal app (default: this Mac's)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Build only the shipped products: rtc-tests uses @testable import, which needs a debug build.
-swift build -c release --product rtc
-swift build -c release --product RangeTaChambre
-BIN="$(swift build -c release --show-bin-path)"
+VERSION="${RTC_VERSION:-0.1.0}"
+BUILD="${RTC_BUILD:-1}"
+read -r -a ARCHS <<< "${RTC_ARCHS:-$(uname -m)}"
+PRODUCTS=(rtc RangeTaChambre)
 APP="build/Range ta chambre.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/RangeTaChambre" "$BIN/rtc" "$APP/Contents/MacOS/"
+
+# Build only the shipped products: rtc-tests uses @testable import, which needs a debug build.
+if [[ ${#ARCHS[@]} -eq 1 && "${ARCHS[0]}" == "$(uname -m)" ]]; then
+    for product in "${PRODUCTS[@]}"; do swift build -c release --product "$product"; done
+    BIN="$(swift build -c release --show-bin-path)"
+    for product in "${PRODUCTS[@]}"; do cp "$BIN/$product" "$APP/Contents/MacOS/"; done
+else
+    # One scratch directory per architecture (they would share an output folder otherwise),
+    # then one fat binary per product.
+    for arch in "${ARCHS[@]}"; do
+        for product in "${PRODUCTS[@]}"; do
+            swift build -c release --product "$product" --triple "$arch-apple-macosx14.0" --scratch-path ".build/$arch"
+        done
+    done
+    for product in "${PRODUCTS[@]}"; do
+        inputs=()
+        for arch in "${ARCHS[@]}"; do
+            inputs+=("$(swift build -c release --triple "$arch-apple-macosx14.0" --scratch-path ".build/$arch" --show-bin-path)/$product")
+        done
+        lipo -create "${inputs[@]}" -output "$APP/Contents/MacOS/$product"
+    done
+fi
 
 ICONSET="build/AppIcon.iconset"
 rm -rf "$ICONSET"
@@ -31,18 +57,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleExecutable</key><string>RangeTaChambre</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+    <key>CFBundleVersion</key><string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 codesign --force --sign - "$APP/Contents/MacOS/rtc"
 codesign --force --sign - "$APP"
-echo "Built $APP"
+echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]})"
 
 if [[ "${1:-}" == "--install" ]]; then
     rm -rf "/Applications/Range ta chambre.app"

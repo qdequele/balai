@@ -1,0 +1,105 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build the Mac app
+    runs-on: macos-26  # Apple silicon; builds a universal (arm64 + x86_64) app
+    timeout-minutes: 45
+    env:
+      RTC_ARCHS: arm64 x86_64
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Build (debug)
+        run: swift build
+
+      - name: Self-checks
+        run: swift run rtc-tests
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-dev.${GITHUB_SHA::7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version, build ${{ github.run_number }}"
+
+      - name: Bundle
+        env:
+          RTC_VERSION: ${{ steps.version.outputs.version }}
+          RTC_BUILD: ${{ github.run_number }}
+        run: scripts/bundle.sh
+
+      - name: Check the bundle
+        run: |
+          APP="build/Range ta chambre.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          lipo -info "$APP/Contents/MacOS/RangeTaChambre" "$APP/Contents/MacOS/rtc"
+          plutil -p "$APP/Contents/Info.plist"
+          "$APP/Contents/MacOS/rtc" help
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          # ditto keeps the code signature and extended attributes intact.
+          ditto -c -k --keepParent "build/Range ta chambre.app" dist/Range-ta-chambre-macos-universal.zip
+          tar -C "build/Range ta chambre.app/Contents/MacOS" -czf dist/rtc-macos-universal.tar.gz rtc
+          ls -l dist
+          shasum -a 256 dist/*
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: Range-ta-chambre-macos-universal
+          path: dist/Range-ta-chambre-macos-universal.zip
+          if-no-files-found: error
+
+      - name: Upload the CLI
+        uses: actions/upload-artifact@v7
+        with:
+          name: rtc-macos-universal
+          path: dist/rtc-macos-universal.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "Range ta chambre $GITHUB_REF_NAME" --generate-notes

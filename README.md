@@ -1,5 +1,7 @@
 # Range ta chambre
 
+[![Build](https://github.com/qdequele/range-ta-chambre/actions/workflows/build.yml/badge.svg)](https://github.com/qdequele/range-ta-chambre/actions/workflows/build.yml)
+
 "Tidy your room", for a development Mac. A native macOS app and an `rtc` command line tool that:
 
 - find your projects, their git worktrees, branches, and regenerable dependency/build folders (`node_modules`, `target`, `.venv`, ...);
@@ -18,6 +20,33 @@ scripts/bundle.sh --install  # same, then copies it to /Applications
 
 The bundle contains both the app and the CLI (`Contents/MacOS/rtc`). The app's Optimizations screen can
 symlink the CLI into `~/.local/bin/rtc`.
+
+`RTC_ARCHS="arm64 x86_64" scripts/bundle.sh` builds a universal app (one build per architecture, joined with
+`lipo`; works with the Command Line Tools). `RTC_VERSION` and `RTC_BUILD` set the bundle version and build number.
+
+### Prebuilt downloads
+
+Every push to `main` and every pull request builds a universal app on GitHub Actions
+([workflow](.github/workflows/build.yml)): open a run under
+[Actions](https://github.com/qdequele/range-ta-chambre/actions/workflows/build.yml) and download the
+`Range-ta-chambre-macos-universal` (app, zipped) or `rtc-macos-universal` (CLI alone) artifact. Pushing a `v*` tag
+also publishes both files on a GitHub release, with the bundle version taken from the tag.
+
+The app is only ad-hoc signed, so macOS quarantines a downloaded copy and Gatekeeper refuses to open it
+("cannot be opened" or "is damaged"). After unzipping, either right-click the app and choose Open (then confirm), or
+remove the quarantine attribute:
+
+```sh
+xattr -dr com.apple.quarantine "Range ta chambre.app"
+xattr -d com.apple.quarantine rtc   # for the standalone CLI
+```
+
+Proper distribution, where it opens without that step, needs a paid Apple Developer ID Application certificate and
+notarization. That is not implemented. It would take these repository secrets: the certificate exported as a base64
+`.p12` and its password (e.g. `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`), the signing identity name, and
+notarization credentials (`APPLE_ID`, `APPLE_TEAM_ID` and an app-specific password, or an App Store Connect API key),
+then `codesign --options runtime --timestamp` with that identity, `xcrun notarytool submit --wait` and
+`xcrun stapler staple` in the workflow.
 
 For development: `swift build`, `swift run RangeTaChambre`, `swift run rtc -- <command>`, and
 `swift run rtc-tests` for the self-checks. Debug launch arguments for screenshots:
