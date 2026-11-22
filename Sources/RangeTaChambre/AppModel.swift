@@ -1,0 +1,353 @@
+import AppKit
+import RTCCore
+import SwiftUI
+import UserNotifications
+
+enum SidebarItem: String, CaseIterable, Identifiable {
+    case overview, tidy, projects, caches, agents, tips
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .overview: return "Overview"
+        case .tidy: return "À ranger"
+        case .projects: return "Projects"
+        case .caches: return "Caches"
+        case .agents: return "Agents"
+        case .tips: return "Optimizations"
+        }
+    }
+    /// Compact label for the toolbar's segmented control.
+    var shortTitle: String {
+        switch self {
+        case .tips: return "Tips"
+        default: return title
+        }
+    }
+    var icon: String {
+        switch self {
+        case .overview: return "gauge.with.dots.needle.33percent"
+        case .tidy: return "sparkles"
+        case .projects: return "folder"
+        case .caches: return "shippingbox"
+        case .agents: return "cpu"
+        case .tips: return "wand.and.stars"
+        }
+    }
+}
+
+func background<T>(_ work: @escaping () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+    }
+}
+
+struct Notice: Identifiable {
+    let id = UUID()
+    var title: String
+    var details: [String] = []
+    var isError = false
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var section: SidebarItem? = .overview
+    @Published var config = RTCConfig.load() {
+        didSet {
+            guard config != oldValue else { return }
+            config.save()
+            recompute()
+        }
+    }
+    @Published var scan: ScanResult?
+    @Published var candidates: [Candidate] = []
+    @Published var selected = Set<String>()
+    @Published var isScanning = false
+    @Published var progress = ""
+    @Published var caches: [CacheEntry] = []
+    @Published var cachesLoaded = false
+    @Published var cachesLoading = false
+    @Published var stats = SystemSnapshot()
+    @Published var tips: [Optimization] = []
+    @Published var busy = Set<String>()
+    @Published var notice: Notice?
+    /// Deleted branches from the action journal that can still be restored, newest first.
+    @Published var deletedBranches: [JournalEntry] = []
+    /// Latest automatic tidy run, from the journal.
+    @Published var lastAutoRun: JournalEntry?
+    @Published var autoTidyRunning = false
+    /// Result of "Preview now" in Settings; nil until asked.
+    @Published var autoTidyPreview: [Candidate]?
+    private var autoTidyLoop: Task<Void, Never>?
+    /// Selected row of the Projects table.
+    @Published var selectedProject: Project.ID?
+
+    init() {
+        if let bundled = Bundle.main.url(forAuxiliaryExecutable: "rtc")?.path {
+            Optimizations.rtcPath = bundled
+        }
+        scan = ScanStore.load()
+        recompute(selectSafe: true)
+        stats = SystemStats.snapshot(config: config, includeProcesses: false)
+        refreshJournal()
+        // Debug: `--section tidy|projects|caches|agents|tips` opens on that screen.
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--section"), i + 1 < args.count, let item = SidebarItem(rawValue: args[i + 1]) {
+            section = item
+        }
+    }
+
+    func refreshJournal() {
+        deletedBranches = Array(Journal.restorableBranches().prefix(100))
+        lastAutoRun = Journal.runs().first
+    }
+
+    // MARK: Automatic tidying
+
+    /// Checks every 15 minutes whether a run is due; does nothing while the mode is off.
+    func startAutoTidyLoop() {
+        guard autoTidyLoop == nil else { return }
+        autoTidyLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                if let self, self.config.autoTidy, !self.autoTidyRunning, !self.isScanning {
+                    let interval = Double(max(1, self.config.autoTidyIntervalHours)) * 3600
+                    if Date().timeIntervalSince(self.lastAutoRun?.date ?? .distantPast) >= interval {
+                        await self.runAutoTidy()
+                    }
+                }
+                try? await Task.sleep(for: .seconds(15 * 60))
+            }
+        }
+    }
+
+    func previewAutoTidy() {
+        guard let scan else { autoTidyPreview = []; return }
+        autoTidyPreview = AutoTidy.plan(scan: scan, config: config)
+    }
+
+    func runAutoTidy() async {
+        autoTidyRunning = true
+        let config = self.config
+        let (scan, report) = await background { () -> (ScanResult, AutoTidy.Report) in
+            let scan = Scanner(config: config).scan()  // fresh verdicts before acting
+            return (scan, AutoTidy.run(scan: scan, config: config, dryRun: false))
+        }
+        self.scan = scan
+        for (c, o) in report.outcomes where o.ok { forget(c) }
+        if let current = self.scan { ScanStore.save(current) }
+        autoTidyRunning = false
+        recompute()
+        refreshJournal()
+        refreshQuickStats()
+        let done = report.outcomes.filter { $0.1.ok }.count
+        guard done > 0 || report.freedBytes > 0 || !report.failures.isEmpty else { return }
+        let title = "Rangé automatiquement : \(formatBytes(report.freedBytes)) freed"
+        let body = "\(done) item\(done == 1 ? "" : "s") cleaned" + (report.failures.isEmpty ? "." : ", \(report.failures.count) skipped.")
+        notice = Notice(title: title, details: [body] + report.failures, isError: !report.failures.isEmpty)
+        notify(title: title, body: body)
+    }
+
+    /// Posts a system notification when allowed; the in-app notice is always shown too.
+    func notify(title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }  // `swift run` has no bundle
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    func requestNotificationPermission() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+    }
+
+    func restore(_ entry: JournalEntry) {
+        busy.insert("restore:\(entry.id)")
+        Task {
+            let outcome = await background { Journal.restore(entry) }
+            busy.remove("restore:\(entry.id)")
+            notice = Notice(title: outcome.ok ? "Branch \(entry.branch ?? "") restored" : "Could not restore \(entry.branch ?? "")",
+                            details: outcome.ok ? [outcome.message] : [outcome.message], isError: !outcome.ok)
+            refreshJournal()
+        }
+    }
+
+    /// Finished work and forgotten folders, without the opt-in worktree dependencies.
+    var finished: [Candidate] { candidates.filter { $0.confidence != .dependencies } }
+    var safeBytes: Int64 { candidates.filter { $0.confidence == .safe }.reduce(0) { $0 + $1.sizeBytes } }
+    var selectedBytes: Int64 { candidates.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.sizeBytes } }
+    var cleanableCacheBytes: Int64 { caches.filter { $0.safety == .safe }.reduce(0) { $0 + $1.sizeBytes } }
+
+    func recompute(selectSafe: Bool = false) {
+        candidates = scan.map { Candidates.compute($0, config: config) } ?? []
+        let ids = Set(candidates.map(\.id))
+        // Only regenerable folders are preselected; worktrees and branches are always opt-in.
+        selected = selectSafe
+            ? Set(candidates.filter { $0.confidence == .safe && $0.kind == .artifact }.map(\.id))
+            : selected.intersection(ids)
+    }
+
+    func startIfNeeded() {
+        if scan == nil || Date().timeIntervalSince(scan!.date) > 3600 { rescan() }
+        Task { await refreshTips() }
+        startAutoTidyLoop()
+    }
+
+    func rescan() {
+        guard !isScanning else { return }
+        isScanning = true
+        progress = "Starting…"
+        let config = self.config
+        Task {
+            let result = await background {
+                let scanner = Scanner(config: config)
+                scanner.progress = { text in DispatchQueue.main.async { self.progress = text } }
+                return scanner.scan()
+            }
+            scan = result
+            isScanning = false
+            recompute(selectSafe: true)
+            await refreshTips()
+        }
+    }
+
+    func refreshCaches() {
+        guard !cachesLoading else { return }
+        cachesLoading = true
+        Task {
+            caches = await background { Caches.scan() }
+            cachesLoading = false
+            cachesLoaded = true
+        }
+    }
+
+    /// Cheap disk and memory refresh after a clean. Keeps the agent and process lists
+    /// of the last full snapshot instead of blanking them until the next poll.
+    func refreshQuickStats() {
+        var s = SystemStats.snapshot(config: config, includeProcesses: false)
+        s.agents = stats.agents
+        s.topProcesses = stats.topProcesses
+        if s.agents.count > config.maxAgentSessions {
+            s.warnings.append("\(s.agents.count) coding agent sessions are running (limit: \(config.maxAgentSessions)).")
+        }
+        stats = s
+    }
+
+    func refreshStats() async {
+        let config = self.config
+        stats = await background { SystemStats.snapshot(config: config) }
+    }
+
+    func refreshTips() async {
+        let scan = self.scan
+        tips = await background { Optimizations.all(scan: scan) }
+    }
+
+    // MARK: Cleaning
+
+    /// Drops a cleaned item from the in-memory scan so the UI updates without a rescan.
+    private func forget(_ c: Candidate) {
+        guard var scan, let i = scan.projects.firstIndex(where: { $0.path == c.repoPath }) else { return }
+        switch c.kind {
+        case .artifact:
+            scan.projects[i].artifacts.removeAll { $0.path == c.path }
+            for j in scan.projects[i].worktrees.indices {
+                let before = scan.projects[i].worktrees[j].artifacts.count
+                scan.projects[i].worktrees[j].artifacts.removeAll { $0.path == c.path }
+                if scan.projects[i].worktrees[j].artifacts.count < before {
+                    scan.projects[i].worktrees[j].sizeBytes = max(0, scan.projects[i].worktrees[j].sizeBytes - c.sizeBytes)
+                }
+            }
+        case .worktree:
+            scan.projects[i].worktrees.removeAll { $0.path == c.path }
+            if c.deleteBranch { scan.projects[i].branches.removeAll { $0.name == c.branch } }
+        case .branch:
+            scan.projects[i].branches.removeAll { $0.name == c.branch }
+        }
+        scan.projects[i].sizeBytes = max(0, scan.projects[i].sizeBytes - c.sizeBytes)
+        self.scan = scan
+    }
+
+    func clean(_ items: [Candidate]) {
+        guard !items.isEmpty else { return }
+        busy.formUnion(items.map(\.id))
+        Task {
+            var freed: Int64 = 0
+            var failures: [String] = []
+            for item in items {
+                let outcome = await background { Cleaner.clean(item) }
+                busy.remove(item.id)
+                if outcome.ok {
+                    freed += outcome.freedBytes
+                    forget(item)
+                } else {
+                    failures.append("\(item.title): \(outcome.message)")
+                }
+            }
+            if let scan { ScanStore.save(scan) }
+            recompute()
+            refreshJournal()
+            let cleaned = items.count - failures.count
+            notice = Notice(
+                title: failures.isEmpty
+                    ? "C'est rangé ! \(formatBytes(freed)) freed."
+                    : "\(cleaned) cleaned (\(formatBytes(freed))), \(failures.count) skipped",
+                details: failures, isError: !failures.isEmpty)
+            refreshQuickStats()
+        }
+    }
+
+    func delete(_ artifact: Artifact, in project: Project) {
+        clean([Candidate(
+            id: "artifact:\(artifact.path)", kind: .artifact, confidence: .safe, title: Paths.tilde(artifact.path),
+            detail: "", projectName: project.name, repoPath: project.path, path: artifact.path, branch: nil,
+            sizeBytes: artifact.sizeBytes)])
+    }
+
+    /// Deletes the regenerable folders inside these worktrees; the worktrees, their
+    /// branches and uncommitted work stay. Goes through `Cleaner.deleteArtifact`.
+    func deleteDependencies(of worktrees: [Worktree], in project: Project) {
+        clean(worktrees.flatMap { w in
+            w.artifacts.filter { $0.sizeBytes > 0 }.map { Candidates.dependency($0, in: w, of: project) }
+        })
+    }
+
+    func clean(_ cache: CacheEntry) {
+        busy.insert("cache:\(cache.id)")
+        Task {
+            let outcome = await background { Caches.clean(cache) }
+            busy.remove("cache:\(cache.id)")
+            notice = Notice(
+                title: outcome.ok ? "\(cache.name): \(formatBytes(outcome.freedBytes)) freed." : "\(cache.name) was not cleaned",
+                details: outcome.ok ? [] : [outcome.message], isError: !outcome.ok)
+            cachesLoading = false
+            refreshCaches()
+            refreshQuickStats()
+        }
+    }
+
+    func apply(_ tip: Optimization, remove: Bool = false) {
+        busy.insert("tip:\(tip.id)")
+        let scan = self.scan
+        let id = remove ? "\(tip.id):remove" : tip.id
+        Task {
+            let result: Result<String, Error> = await background {
+                Result { try Optimizations.apply(id, scan: scan) }
+            }
+            busy.remove("tip:\(tip.id)")
+            switch result {
+            case .success(let message): notice = Notice(title: "Done: \(message)")
+            case .failure(let error): notice = Notice(title: "Could not apply", details: [error.localizedDescription], isError: true)
+            }
+            await refreshTips()
+        }
+    }
+}
+
+func reveal(_ path: String) {
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+}
+
+func copyToClipboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
