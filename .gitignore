@@ -2,3 +2,5 @@
 build/
 .DS_Store
 *.rtc-backup
+sparkle-private.key
+*.private.key

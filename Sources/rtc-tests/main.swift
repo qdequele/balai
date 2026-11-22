@@ -490,6 +490,17 @@ do {  // AgentSessionTests
     }
 }
 
+do {  // UpdateSafetyTests
+    test("translocatedAppNeverLinksTheCLI") {
+        let saved = Optimizations.rtcPath
+        defer { Optimizations.rtcPath = saved }
+        Optimizations.rtcPath = "/private/var/folders/x/AppTranslocation/ABC/d/Range ta chambre.app/Contents/MacOS/rtc"
+        // Refused before touching anything: a link to a translocated copy breaks, and Sparkle cannot update it.
+        expectThrows { _ = try Optimizations.apply("cli-link", scan: nil) }
+        expectThrows { _ = try Optimizations.apply("mcp-claude", scan: nil) }
+    }
+}
+
 do {  // TimeMachineTests
     test("backupExclusionMatchesTmutil") {
         // Bytes `tmutil addexclusion` wrote on a throwaway folder (xattr -px).

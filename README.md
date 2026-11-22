@@ -53,6 +53,67 @@ For development: `swift build`, `swift run RangeTaChambre`, `swift run rtc -- <c
 `open -n "build/Range ta chambre.app" --args --section overview|tidy|projects|caches|agents|tips --appearance light|dark --window-size 900x560`.
 Sections are switched from the toolbar's segmented control or with ⌘1…⌘6; the scan status is in the bottom bar.
 
+## Updates and releases
+
+The app updates itself with [Sparkle 2](https://sparkle-project.org). The app is only ad-hoc signed, so what
+proves an update is genuine is Sparkle's EdDSA signature: each release zip is signed in CI with a private key only
+you hold, and the app checks it against the public key built into it (`SUPublicEDKey`). It checks
+`https://github.com/qdequele/range-ta-chambre/releases/latest/download/appcast.xml` once a day (Settings > Updates,
+or Range ta chambre > Check for Updates…), and an update waits until any clean or automatic tidy pass is over.
+
+Keep the app in `/Applications` (`scripts/bundle.sh --install`, or move the downloaded app there before opening
+it). Sparkle replaces the app in place, so the `~/.local/bin/rtc` symlink and the MCP registration, which both
+point inside the bundle, keep working across updates. A quarantined app opened straight from Downloads runs from a
+temporary copy; the app then refuses to link the CLI or register the MCP server until it is moved.
+
+Builds without a public key (local builds, and CI builds before the setup below) have the updater switched off:
+the menu item is greyed out and Settings says why.
+
+### One-time setup (you, once)
+
+```sh
+# 1. Sparkle's tools, same version as Package.swift
+curl -fsSLO https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+mkdir sparkle && tar -xf Sparkle-2.10.1.tar.xz -C sparkle
+
+# 2. Create the key pair. The private key stays in your login keychain; this prints the public key.
+./sparkle/bin/generate_keys
+
+# 3. Commit the public key (it is public), from the repository root
+./sparkle/bin/generate_keys -p > sparkle-public-key.txt
+git add sparkle-public-key.txt && git commit -m "Add the Sparkle public key" && git push
+
+# 4. Give the private key to CI as a secret, then delete the exported copy
+./sparkle/bin/generate_keys -x sparkle-private.key
+gh secret set SPARKLE_PRIVATE_KEY --repo qdequele/range-ta-chambre < sparkle-private.key
+rm -P sparkle-private.key
+```
+
+Keep a backup of the private key (`generate_keys -x <file>` to a safe place, such as a password manager).
+
+### Cutting a release
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The tag build:
+- refuses to continue without `sparkle-public-key.txt` and the `SPARKLE_PRIVATE_KEY` secret;
+- bundles the app with `CFBundleShortVersionString` from the tag and `CFBundleVersion` = the run number, which always
+  increases and is what Sparkle compares;
+- signs the zip with `sign_update`, verifies the signature, writes `appcast.xml`;
+- publishes a GitHub release with the app zip, the CLI tarball and `appcast.xml`.
+
+Copies of the app that were built before the public key existed cannot update themselves: install the first
+signed release by hand once.
+
+### If the private key is lost
+
+Nobody can sign updates that existing installs will accept, and installs keep running their version. Create a new
+key pair (steps 2 to 4), release with the new public key, and ask users to download that release by hand once; from
+then on updates work again. If the key leaks, do the same immediately: anyone with it could ship an "update" that
+installed copies would trust.
+
 ## CLI
 
 ```

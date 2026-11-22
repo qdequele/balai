@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct RangeTaChambreApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model = AppModel()
+    @StateObject private var updates = Updates()
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
 
     var body: some Scene {
@@ -36,10 +37,17 @@ struct RangeTaChambreApp: App {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 900, minHeight: 560)
-                .onAppear { model.startIfNeeded() }
+                .onAppear {
+                    let model = self.model
+                    updates.isBusy = { !model.busy.isEmpty || model.autoTidyRunning }
+                    model.startIfNeeded()
+                }
         }
         .defaultSize(width: 1080, height: 700)
         .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton(updates: updates)
+            }
             CommandGroup(after: .newItem) {
                 Button("Rescan") { model.rescan() }.keyboardShortcut("r")
             }
@@ -53,7 +61,7 @@ struct RangeTaChambreApp: App {
         }
 
         Settings {
-            SettingsView().environmentObject(model)
+            SettingsView(updates: updates).environmentObject(model)
         }
 
         MenuBarExtra(isInserted: $showMenuBarExtra) {
@@ -214,6 +222,7 @@ struct NoticeBanner: View {
 }
 
 struct SettingsView: View {
+    @ObservedObject var updates: Updates
     @EnvironmentObject var model: AppModel
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
 
@@ -299,6 +308,22 @@ struct SettingsView: View {
                         }
                         if plan.count > 12 { Text("and \(plan.count - 12) more").font(.caption).foregroundStyle(.secondary) }
                     }
+                }
+            }
+            Section("Updates") {
+                Toggle("Check for updates automatically (daily)", isOn: Binding(
+                    get: { updates.automaticallyChecks }, set: { updates.automaticallyChecks = $0 }))
+                    .disabled(!updates.isEnabled)
+                HStack {
+                    Text("Version \(Updates.version)").foregroundStyle(.secondary)
+                    Spacer()
+                    CheckForUpdatesButton(updates: updates)
+                }
+                if let reason = updates.disabledReason {
+                    Text(reason).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Updates are verified with the release's EdDSA signature. An update waits until any clean or automatic tidy pass is over.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section {

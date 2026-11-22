@@ -6,6 +6,8 @@
 #   RTC_VERSION  CFBundleShortVersionString, e.g. 1.2.0 (default 0.1.0; CI passes the tag)
 #   RTC_BUILD    CFBundleVersion, an increasing integer (default 1; CI passes the run number)
 #   RTC_ARCHS    architectures, e.g. "arm64 x86_64" for a universal app (default: this Mac's)
+#   RTC_SPARKLE_PUBLIC_KEY  Sparkle EdDSA public key (default: contents of sparkle-public-key.txt).
+#                Without one the app is built with its updater disabled.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,6 +16,11 @@ BUILD="${RTC_BUILD:-1}"
 read -r -a ARCHS <<< "${RTC_ARCHS:-$(uname -m)}"
 PRODUCTS=(rtc RangeTaChambre)
 APP="build/Range ta chambre.app"
+FEED_URL="https://github.com/qdequele/range-ta-chambre/releases/latest/download/appcast.xml"
+PUBLIC_KEY="${RTC_SPARKLE_PUBLIC_KEY:-}"
+if [[ -z "$PUBLIC_KEY" && -f sparkle-public-key.txt ]]; then
+    PUBLIC_KEY="$(tr -d '[:space:]' < sparkle-public-key.txt)"
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -23,6 +30,7 @@ if [[ ${#ARCHS[@]} -eq 1 && "${ARCHS[0]}" == "$(uname -m)" ]]; then
     for product in "${PRODUCTS[@]}"; do swift build -c release --product "$product"; done
     BIN="$(swift build -c release --show-bin-path)"
     for product in "${PRODUCTS[@]}"; do cp "$BIN/$product" "$APP/Contents/MacOS/"; done
+    FRAMEWORK_DIR="$BIN"
 else
     # One scratch directory per architecture (they would share an output folder otherwise),
     # then one fat binary per product.
@@ -38,7 +46,13 @@ else
         done
         lipo -create "${inputs[@]}" -output "$APP/Contents/MacOS/$product"
     done
+    # Sparkle's framework is already universal: take it from the first build.
+    FRAMEWORK_DIR="$(swift build -c release --triple "${ARCHS[0]}-apple-macosx14.0" --scratch-path ".build/${ARCHS[0]}" --show-bin-path)"
 fi
+
+# Sparkle (auto-updates). The app finds it through its @executable_path/../Frameworks rpath.
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$FRAMEWORK_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 
 ICONSET="build/AppIcon.iconset"
 rm -rf "$ICONSET"
@@ -62,14 +76,25 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>SUFeedURL</key><string>${FEED_URL}</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>86400</integer>
+${PUBLIC_KEY:+    <key>SUPublicEDKey</key><string>${PUBLIC_KEY}</string>}
 </dict>
 </plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
+# Ad-hoc signatures, inside out: Sparkle's helpers, the framework, the CLI, then the app.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+codesign --force --sign - -o runtime "$SPARKLE/XPCServices/Installer.xpc"
+codesign --force --sign - -o runtime --preserve-metadata=entitlements "$SPARKLE/XPCServices/Downloader.xpc"
+codesign --force --sign - -o runtime "$SPARKLE/Autoupdate"
+codesign --force --sign - -o runtime "$SPARKLE/Updater.app"
+codesign --force --sign - "$APP/Contents/Frameworks/Sparkle.framework"
 codesign --force --sign - "$APP/Contents/MacOS/rtc"
 codesign --force --sign - "$APP"
-echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]})"
+echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]}, updates $([[ -n "$PUBLIC_KEY" ]] && echo on || echo "off: no Sparkle public key"))"
 
 if [[ "${1:-}" == "--install" ]]; then
     rm -rf "/Applications/Range ta chambre.app"

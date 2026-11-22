@@ -75,6 +75,11 @@ public enum Optimizations {
         return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }()
 
+    /// A quarantined app opened in place runs from a random read-only copy
+    /// (App Translocation): links or registrations to that path break, and Sparkle cannot update it.
+    static var isTranslocated: Bool { rtcPath.contains("/AppTranslocation/") }
+    static let translocatedNote = "move the app to /Applications first"
+
     static var cargoConfig: String { "\(Paths.home)/.cargo/config.toml" }
     static var claudeSettings: String { "\(Paths.home)/.claude/settings.json" }
     static var sharedTargetDir: String { "\(Paths.home)/.cache/cargo-target" }
@@ -153,8 +158,8 @@ public enum Optimizations {
             id: "mcp-claude", title: "Give coding agents eyes on the machine",
             summary: "Register the range-ta-chambre MCP server in Claude Code (user scope).",
             detail: "Agents get `dev_env_status` (disk, RAM, load, running agents and your limits), `list_projects`, `cleanup_candidates`, `list_caches` and a dry-run-first `clean` tool. For other clients, copy the JSON snippet.",
-            state: registered ? .applied : hasClaude ? .available : .unavailable,
-            note: registered ? "registered" : hasClaude ? "" : "`claude` CLI not found",
+            state: registered ? .applied : (hasClaude && !isTranslocated) ? .available : .unavailable,
+            note: registered ? "registered" : !hasClaude ? "`claude` CLI not found" : isTranslocated ? translocatedNote : "",
             actionLabel: "Register in Claude Code", snippet: mcpSnippet))
 
         list.append(Optimization(
@@ -169,8 +174,8 @@ public enum Optimizations {
             id: "cli-link", title: "Install the `rtc` command",
             summary: "Symlink the CLI into ~/.local/bin.",
             detail: "`rtc scan`, `rtc todo`, `rtc clean`, `rtc caches`, `rtc status` from any terminal or script.",
-            state: linkTarget == rtcPath ? .applied : .available,
-            note: linkTarget.map { $0 == rtcPath ? "" : "currently points to \($0)" } ?? "",
+            state: linkTarget == rtcPath ? .applied : isTranslocated ? .unavailable : .available,
+            note: isTranslocated ? translocatedNote : linkTarget.map { $0 == rtcPath ? "" : "currently points to \($0)" } ?? "",
             actionLabel: "Install"))
 
         // Rust
@@ -270,6 +275,9 @@ public enum Optimizations {
             }
             try write(TomlLite.setting(section: section, key: key, rawValue: raw, in: config), to: cargoConfig)
             return "set \(section).\(key) = \(raw) in \(Paths.tilde(cargoConfig))"
+        }
+        if ["mcp-claude", "cli-link"].contains(id), isTranslocated {
+            throw CleanError(message: "the app runs from a temporary copy; \(translocatedNote)")
         }
         switch id {
         case "mcp-claude":
