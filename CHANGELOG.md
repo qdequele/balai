@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to Range ta chambre. Versions follow the `v*` release tags.
+
+## [Unreleased]
+
+### Added
+- Whole projects and Time Machine: each git project is rated `recoverable`, `partly` (with the reasons: uncommitted
+  files, unpushed branches, stashes, `.env` or database files) or `local-only`. Recoverable projects can be left out of
+  Time Machine from Tips or the Projects screen; À ranger warns when an excluded project gains local-only work.
+  `rtc backup [exclude|include]`; MCP `list_projects` reports the rating.
+- "Dependencies and build folders" in À ranger: every `node_modules`, `.next`, `target`, `.venv`... of active
+  projects and worktrees, opt-in, with filters by kind and age and an "in use" tag. `rtc clean --deps`.
+- `rtc caches clean <id>`.
+- `.swc`, `.astro`, `.docusaurus` and `.pnpm-store` are recognised; extra Cargo `target-*` folders count as one item.
+- A demo mode (`--demo`) with invented data, used for the screenshots.
+
+### Changed
+- Removing Docker images takes two confirmations; the second lists the exact images, fetched at that moment, and
+  only those are removed (no more blanket `docker image prune -a`). MCP `clean` needs `confirm_images: true` for them.
+- Release builds attach a `SHA256SUMS.txt` and take their notes from this file.
+
+### Fixed
+- `dist`, `build` and similar folders inside a git-ignored parent (vendored code, a downloaded CMS core) are no longer
+  proposed for deletion.
+- Nested build folders inside an extra Cargo target directory are reported once, at the top.
+
+## [0.2.0] - 2026-11-22
+
+First release.
+
+- Native macOS app (SwiftUI) with Overview, À ranger, Projects, Caches, Agents and Tips, and a menu bar item.
+- Finds projects, git worktrees, branches and regenerable folders; decides what is finished with a proof of merge
+  and a proof of abandonment, and keeps anything active, running or checked out.
+- Cleans without forcing: `git worktree remove` without `--force`, `git branch -d` (`-D` only for merged pull
+  requests). Every deletion is journaled; `rtc undo` and "Recently deleted" restore branches.
+- Machine-wide caches (npm, pnpm, Cargo, uv, Xcode, Homebrew, Docker, ...), including older Docker builds.
+- Coding agent sessions (Claude Code, Codex, Gemini CLI, ...) with memory, CPU and launcher, and limit warnings.
+- Tips: MCP registration, shared Cargo target, sccache, Time Machine exclusion of build folders (fast, direct
+  attribute), `fetch.prune`, Claude Code retention, a daily LaunchAgent.
+- Opt-in automatic tidying limited to what is obvious (`rtc auto`).
+- `rtc` CLI and `rtc mcp` MCP server.
+- Universal build on GitHub Actions; auto-updates with Sparkle 2 and EdDSA-signed releases.
+
+[Unreleased]: https://github.com/qdequele/range-ta-chambre/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/qdequele/range-ta-chambre/releases/tag/v0.2.0

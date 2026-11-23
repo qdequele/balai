@@ -1,0 +1,20 @@
+name: Feature request
+description: Something it should find, clean, show or prevent.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What fills your disk or slows your machine, and how you deal with it today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: If it deletes something, how should it prove the thing is safe to remove?
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else

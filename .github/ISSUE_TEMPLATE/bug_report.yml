@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work, or something was proposed or removed that should not have been.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If something was deleted that should not have been, or data could leak, please follow SECURITY.md instead of
+        filing details here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Range ta chambre > About, or Settings > Updates.
+      placeholder: "0.2.0 (12)"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.4 (Apple silicon)"
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `rtc status --json`
+      description: Replace your user name and project names with placeholders before pasting.
+      render: json
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: "`rtc todo` output for the item in question (redacted), screenshots, the journal line from `rtc undo --list`."

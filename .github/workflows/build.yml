@@ -10,8 +10,9 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request cancels the run in progress (never for tags).
 concurrency:
-  group: build-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
@@ -135,14 +136,45 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+      - name: Checksums
+        run: |
+          (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt")
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" dist/
+          cat dist/SHA256SUMS.txt
+      - name: Release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # The CHANGELOG section for this version, up to the next heading or the link list.
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || echo "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/main/CHANGELOG.md)." > notes.md
+          cat >> notes.md <<EOF
+
+          ## Install
+
+          Download \`Range-ta-chambre-macos-universal.zip\` (Apple silicon and Intel, macOS 14+), unzip it and move the app to
+          \`/Applications\`. The app is ad-hoc signed, so on first launch right-click it and choose Open, or run
+          \`xattr -dr com.apple.quarantine "/Applications/Range ta chambre.app"\`. Existing installs update themselves.
+
+          \`rtc-macos-universal.tar.gz\` is the command line tool alone. \`SHA256SUMS.txt\` lists the checksums;
+          \`appcast.xml\` is the update feed.
+          EOF
+          cat notes.md
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
           gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --title "Range ta chambre $GITHUB_REF_NAME" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --title "Range ta chambre $GITHUB_REF_NAME" --notes-file notes.md
