@@ -14,6 +14,8 @@ All notable changes to Range ta chambre. Versions follow the `v*` release tags.
 - `rtc caches clean <id>`.
 - `.swc`, `.astro`, `.docusaurus` and `.pnpm-store` are recognised; extra Cargo `target-*` folders count as one item.
 - A demo mode (`--demo`) with invented data, used for the screenshots.
+- A disk image (`Range-ta-chambre-<version>.dmg`, drag to Applications), built in CI and attached to releases;
+  `scripts/bundle.sh --dmg` locally.
 
 ### Changed
 - Removing Docker images takes two confirmations; the second lists the exact images, fetched at that moment, and

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Builds "Range ta chambre.app" with the command line tools only (no Xcode needed).
-# Usage: scripts/bundle.sh [--install]   (--install copies the app to /Applications)
+# Usage: scripts/bundle.sh [--install] [--dmg]
+#   --install  copies the app to /Applications
+#   --dmg      also builds build/Range-ta-chambre-<version>.dmg (scripts/make-dmg.sh)
 #
 # Environment (all optional):
 #   RTC_VERSION  CFBundleShortVersionString, e.g. 1.2.0 (default 0.1.0; CI passes the tag)
@@ -98,8 +100,13 @@ codesign --force --sign - "$APP/Contents/MacOS/rtc"
 codesign --force --sign - "$APP"
 echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]}, updates $([[ -n "$PUBLIC_KEY" ]] && echo on || echo "off: no Sparkle public key"))"
 
-if [[ "${1:-}" == "--install" ]]; then
-    rm -rf "/Applications/Range ta chambre.app"
-    cp -R "$APP" /Applications/
-    echo "Installed to /Applications"
-fi
+for arg in "$@"; do
+    case "$arg" in
+        --install)
+            rm -rf "/Applications/Range ta chambre.app"
+            cp -R "$APP" /Applications/
+            echo "Installed to /Applications" ;;
+        --dmg)
+            RTC_VERSION="$VERSION" scripts/make-dmg.sh ;;
+    esac
+done

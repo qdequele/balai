@@ -87,6 +87,14 @@ jobs:
           ls -l dist
           shasum -a 256 dist/*
 
+      - name: Disk image
+        env:
+          RTC_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          scripts/make-dmg.sh
+          mv build/Range-ta-chambre-*.dmg dist/
+          ls -l dist
+
       - name: Sign the update and write the appcast (releases only)
         if: env.IS_RELEASE == 'true'
         env:
@@ -119,6 +127,13 @@ jobs:
         with:
           name: Range-ta-chambre-macos-universal
           path: dist/Range-ta-chambre-macos-universal.zip
+          if-no-files-found: error
+
+      - name: Upload the disk image
+        uses: actions/upload-artifact@v7
+        with:
+          name: Range-ta-chambre-dmg
+          path: dist/Range-ta-chambre-*.dmg
           if-no-files-found: error
 
       - name: Upload the CLI
@@ -163,9 +178,10 @@ jobs:
 
           ## Install
 
-          Download \`Range-ta-chambre-macos-universal.zip\` (Apple silicon and Intel, macOS 14+), unzip it and move the app to
-          \`/Applications\`. The app is ad-hoc signed, so on first launch right-click it and choose Open, or run
-          \`xattr -dr com.apple.quarantine "/Applications/Range ta chambre.app"\`. Existing installs update themselves.
+          Download \`Range-ta-chambre-$version.dmg\` (Apple silicon and Intel, macOS 14+), open it and drag the app to
+          Applications. The app is ad-hoc signed and not notarized, so on first launch right-click it and choose Open, or run
+          \`xattr -dr com.apple.quarantine "/Applications/Range ta chambre.app"\`. Existing installs update themselves
+          (from \`Range-ta-chambre-macos-universal.zip\`, the same app zipped).
 
           \`rtc-macos-universal.tar.gz\` is the command line tool alone. \`SHA256SUMS.txt\` lists the checksums;
           \`appcast.xml\` is the update feed.

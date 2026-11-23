@@ -9,6 +9,7 @@
 | `Sources/rtc` | The `rtc` command line tool (includes `rtc mcp`). |
 | `Sources/rtc-tests` | Self-checks (an executable, see below). |
 | `scripts/bundle.sh` | Builds and ad-hoc signs `build/Range ta chambre.app`. |
+| `scripts/make-dmg.sh` | Disk image (app + Applications link) with `hdiutil`, verified mounted read-only. |
 | `scripts/make-icon.swift`, `scripts/make-appcast.sh` | App icon, Sparkle appcast for releases. |
 
 ## Build and test
@@ -20,6 +21,7 @@ swift run rtc -- status        # the CLI
 swift run RangeTaChambre       # the app, without a bundle (updates off)
 scripts/bundle.sh              # build/Range ta chambre.app, this Mac's architecture
 scripts/bundle.sh --install    # same, then copies it to /Applications
+scripts/bundle.sh --dmg        # same, plus build/Range-ta-chambre-<version>.dmg (scripts/make-dmg.sh)
 ```
 
 `scripts/bundle.sh` takes these environment variables:
@@ -93,8 +95,9 @@ rm -P sparkle-private.key                                   # keep a backup some
 
 The tag build refuses to run without `sparkle-public-key.txt` and the `SPARKLE_PRIVATE_KEY` secret. It bundles a
 universal app (short version from the tag, build number from the run number, which is what Sparkle compares), signs
-and verifies the zip, writes `appcast.xml`, and publishes a GitHub release with the app zip, the CLI tarball,
-`appcast.xml` and `SHA256SUMS.txt`. The release notes are the CHANGELOG section for that version.
+and verifies the zip, writes `appcast.xml`, and publishes a GitHub release with the disk image, the app zip, the CLI
+tarball, `appcast.xml` and `SHA256SUMS.txt`. Sparkle updates from the zip; the disk image is for first installs. The
+disk image has no arranged window: laying out icons needs Finder automation, which does not run headlessly on CI. The release notes are the CHANGELOG section for that version.
 
 If the private key is lost, no update that existing installs accept can be signed: make a new key pair, release with
 the new public key, and ask users to install that release by hand once. If it leaks, do the same immediately.
