@@ -173,3 +173,7 @@ happen without changing anything:
 - `--demo` opens the app on invented data, with every action disabled.
 
 Found a problem that could delete or expose data? See [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)
