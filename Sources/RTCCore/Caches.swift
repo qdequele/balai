@@ -132,8 +132,8 @@ public enum Caches {
             switch type {
             case "Images":
                 entry = CacheEntry(id: "docker-images", name: "Docker images", category: "Containers",
-                    detail: "\(count) images, \(total) in total. Cleaning removes every image no container uses.",
-                    safety: .careful, command: ["docker", "image", "prune", "-a", "-f"])
+                    detail: "\(count) images, \(total) in total. Cleaning removes every image no container uses, current ones included: they have to be pulled or rebuilt again.",
+                    safety: .careful, command: ["docker", "image", "rm", "<every image no container uses>"])
             case "Build Cache":
                 entry = CacheEntry(id: "docker-build", name: "Docker build cache", category: "Containers",
                     detail: "\(total) of layer cache. The next builds start cold.",
@@ -167,6 +167,8 @@ public enum Caches {
         /// Containers (any state) using the image.
         var containers: Int
         var uniqueSize: Int64
+        /// Full size, shared layers included (what `docker image ls` shows).
+        var size: Int64 = 0
 
         /// Builds of the same Compose service from the same Dockerfile (different worktrees
         /// get different project names) share the service name and their base layers.
@@ -210,7 +212,8 @@ public enum Caches {
             var image = byID[id] ?? DockerImage(
                 id: id, refs: [], created: .distantPast, service: nil, layers: [],
                 containers: Int("\(row["Containers"] ?? "0")") ?? 1,
-                uniqueSize: parseDockerSize(row["UniqueSize"] as? String ?? ""))
+                uniqueSize: parseDockerSize(row["UniqueSize"] as? String ?? ""),
+                size: parseDockerSize(row["Size"] as? String ?? ""))
             if repo != "<none>", tag != "<none>" { image.refs.append("\(repo):\(tag)") }
             byID[id] = image
         }
@@ -235,6 +238,69 @@ public enum Caches {
         images.flatMap { $0.refs.isEmpty ? [$0.id] : $0.refs }
     }
 
+    /// Cache entries that delete images: two confirmations, and an exact list first.
+    public static let imageEntryIDs: Set<String> = ["docker-images", "docker-old-builds"]
+
+    /// One image as shown before removal.
+    public struct ImageRemoval: Codable, Identifiable, Hashable {
+        public var id: String
+        /// `repo:tag` (all tags of the image), or "untagged" and the short id.
+        public var name: String
+        public var sizeBytes: Int64
+        /// Space only this image holds (shared layers excluded).
+        public var uniqueBytes: Int64
+        public var created: Date
+    }
+
+    /// Which images an entry would remove right now. Read-only; nil when Docker cannot be
+    /// queried, in which case nothing must be offered for deletion.
+    /// - `docker-images`: every image no container (running or stopped) uses, tagged or not;
+    /// - `docker-old-builds`: images superseded by a newer build of the same Compose service, and untagged leftovers.
+    public static func imagesToRemove(_ entryID: String) -> [ImageRemoval]? {
+        guard let images = dockerImages(), let chosen = selectImages(entryID, from: images) else { return nil }
+        return chosen.map { image in
+            ImageRemoval(id: image.id,
+                         name: image.refs.isEmpty ? "untagged \(image.id.dropFirst("sha256:".count).prefix(12))" : image.refs.joined(separator: ", "),
+                         sizeBytes: image.size, uniqueBytes: image.uniqueSize, created: image.created)
+        }.sorted { $0.sizeBytes > $1.sizeBytes }
+    }
+
+    static func selectImages(_ entryID: String, from images: [DockerImage]) -> [DockerImage]? {
+        switch entryID {
+        case "docker-images": return images.filter { $0.containers == 0 }
+        case "docker-old-builds": return supersededBuilds(images)
+        default: return nil
+        }
+    }
+
+    /// Removes exactly the confirmed images that still qualify now (no `--force`: Docker
+    /// refuses an image a container uses). Journaled.
+    public static func removeImages(_ confirmed: [ImageRemoval], entryID: String) -> CleanOutcome {
+        guard let current = imagesToRemove(entryID), let images = dockerImages() else {
+            return CleanOutcome(id: entryID, ok: false, freedBytes: 0, message: "docker could not be queried; nothing removed")
+        }
+        let stillEligible = Set(current.map(\.id))
+        let targets = images.filter { image in stillEligible.contains(image.id) && confirmed.contains { $0.id == image.id } }
+        guard !targets.isEmpty else {
+            return CleanOutcome(id: entryID, ok: true, freedBytes: 0, message: "nothing left to remove")
+        }
+        var entry = JournalEntry(id: UUID().uuidString, date: Date(), kind: .docker, repo: "", branch: nil, tip: nil,
+                                 worktreePath: nil, result: "started", note: "\(entryID): " + references(targets).joined(separator: " "))
+        Journal.append(entry)
+        let r = Shell.run("docker", ["image", "rm"] + references(targets), timeout: 600)
+        let remaining = Set((dockerImages() ?? images).map(\.id))
+        let removed = targets.filter { !remaining.contains($0.id) }
+        let freed = removed.reduce(Int64(0)) { $0 + $1.uniqueSize }
+        let failed = targets.count - removed.count
+        entry.date = Date(); entry.bytes = freed
+        entry.result = failed == 0 ? "ok" : "failed: kept \(failed)"
+        Journal.append(entry)
+        return CleanOutcome(
+            id: entryID, ok: failed == 0, freedBytes: freed,
+            message: failed == 0 ? "removed \(removed.count) image\(removed.count == 1 ? "" : "s")"
+                : "removed \(removed.count), kept \(failed): " + r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+    }
+
     static func oldBuildsEntry() -> CacheEntry? {
         guard let images = dockerImages() else { return nil }
         let old = supersededBuilds(images)
@@ -243,33 +309,9 @@ public enum Caches {
         var entry = CacheEntry(
             id: "docker-old-builds", name: "Older Docker builds", category: "Containers",
             detail: "\(old.count - dangling) images superseded by a newer build of the same Compose service, \(dangling) untagged leftovers of rebuilds. The newest build of each service and every image a container uses are kept; pulled images are left alone.",
-            safety: .careful, command: ["docker", "image", "rm"] + references(old))
+            safety: .careful, command: ["docker", "image", "rm", "<\(old.count) older builds>"])
         entry.sizeBytes = old.reduce(0) { $0 + $1.uniqueSize }
         return entry
-    }
-
-    /// Removes only images that were shown to the user and are still superseded now.
-    static func cleanOldBuilds(_ entry: CacheEntry) -> CleanOutcome {
-        let shown = Set((entry.command ?? []).dropFirst(3))
-        guard let images = dockerImages() else {
-            return CleanOutcome(id: entry.id, ok: false, freedBytes: 0, message: "docker is not available")
-        }
-        let targets = supersededBuilds(images).filter { image in
-            (image.refs.isEmpty ? [image.id] : image.refs).allSatisfy(shown.contains)
-        }
-        guard !targets.isEmpty else {
-            return CleanOutcome(id: entry.id, ok: true, freedBytes: 0, message: "nothing left to remove")
-        }
-        // No --force: Docker refuses to remove an image a container uses.
-        let r = Shell.run("docker", ["image", "rm"] + references(targets), timeout: 600)
-        let remaining = Set((dockerImages() ?? images).map(\.id))
-        let removed = targets.filter { !remaining.contains($0.id) }
-        let freed = removed.reduce(Int64(0)) { $0 + $1.uniqueSize }
-        let failed = targets.count - removed.count
-        return CleanOutcome(
-            id: entry.id, ok: failed == 0, freedBytes: freed,
-            message: failed == 0 ? "removed \(removed.count) older images"
-                : "removed \(removed.count), kept \(failed): " + r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
     }
 
     /// Measures every known cache that exists on this machine.
@@ -293,7 +335,13 @@ public enum Caches {
         guard entry.canClean else {
             return CleanOutcome(id: entry.id, ok: false, freedBytes: 0, message: "informational only")
         }
-        if entry.id == "docker-old-builds" { return cleanOldBuilds(entry) }
+        // Image removal goes through an exact, freshly computed list (and two confirmations in the UI).
+        if imageEntryIDs.contains(entry.id) {
+            guard let items = imagesToRemove(entry.id) else {
+                return CleanOutcome(id: entry.id, ok: false, freedBytes: 0, message: "docker could not be queried; nothing removed")
+            }
+            return removeImages(items, entryID: entry.id)
+        }
         // Only ever act on a definition we ship, never on caller-provided paths.
         let known = definitions().first { $0.id == entry.id }
         if let command = entry.command, Shell.which(command[0]) != nil,

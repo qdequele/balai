@@ -8,6 +8,7 @@
 #   RTC_ARCHS    architectures, e.g. "arm64 x86_64" for a universal app (default: this Mac's)
 #   RTC_SPARKLE_PUBLIC_KEY  Sparkle EdDSA public key (default: contents of sparkle-public-key.txt).
 #                Without one the app is built with its updater disabled.
+#   RTC_NO_UPDATES=1  build with the updater disabled even when a key exists (local testing)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,6 +22,7 @@ PUBLIC_KEY="${RTC_SPARKLE_PUBLIC_KEY:-}"
 if [[ -z "$PUBLIC_KEY" && -f sparkle-public-key.txt ]]; then
     PUBLIC_KEY="$(tr -d '[:space:]' < sparkle-public-key.txt)"
 fi
+if [[ "${RTC_NO_UPDATES:-}" == "1" ]]; then PUBLIC_KEY=""; fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

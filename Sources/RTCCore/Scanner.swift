@@ -30,6 +30,8 @@ public enum ArtifactRules {
         ".zig-cache": (.cache, "zig"), "zig-cache": (.cache, "zig"), "zig-out": (.build, "zig"),
         ".stack-work": (.build, "haskell"), "dist-newstyle": (.build, "haskell"),
         "elm-stuff": (.deps, "elm"), ".gradle": (.cache, "gradle"), ".nyc_output": (.cache, "node"),
+        ".swc": (.cache, "swc"), ".docusaurus": (.build, "docusaurus"), ".astro": (.build, "astro"),
+        ".pnpm-store": (.deps, "pnpm"),
     ]
 
     /// Names that are artifacts only next to (or containing) a marker file.
@@ -56,6 +58,18 @@ public enum ArtifactRules {
         Set(definite.keys).union(conditional.keys).union(ifIgnored)
     }
 
+    /// Extra Cargo target directories (`target-sanitize-address`, `target-llvm-cov`...): Cargo
+    /// marks every target directory with a CACHEDIR.TAG file.
+    static func isCargoTargetVariant(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        return name.hasPrefix("target") && FileManager.default.fileExists(atPath: path + "/CACHEDIR.TAG")
+    }
+
+    /// Names (or Cargo target variants) that deletion accepts.
+    public static func isKnownArtifact(_ path: String) -> Bool {
+        allNames.contains((path as NSString).lastPathComponent) || isCargoTargetVariant(path)
+    }
+
     static func classify(name: String, parent: String, isIgnored: (String) -> Bool) -> (ArtifactKind, String)? {
         if let hit = definite[name] { return hit }
         let fm = FileManager.default
@@ -64,7 +78,12 @@ public enum ArtifactRules {
             let marker = rule.inside ? path + "/" + rule.marker : parent + "/" + rule.marker
             if fm.fileExists(atPath: marker) { return (rule.kind, rule.tool) }
         }
-        if ifIgnored.contains(name), isIgnored(path) { return (.build, "") }
+        // Ambiguous names count only when ignored in a tracked tree: inside an ignored parent
+        // (a downloaded WordPress core, vendor/, a checked-out SDK) `dist` or `build` is not build output.
+        if ifIgnored.contains(name), isIgnored(path), !isIgnored(parent) { return (.build, "") }
+        if name.hasPrefix("target"), isCargoTargetVariant(path), fm.fileExists(atPath: parent + "/Cargo.toml"), isIgnored(path) {
+            return (.build, "cargo")
+        }
         return nil
     }
 
@@ -73,7 +92,7 @@ public enum ArtifactRules {
         var found: [Artifact] = []
         let fm = FileManager.default
         let isIgnored: (String) -> Bool = { path in
-            isGit && Git.run(["check-ignore", "-q", path], in: root, timeout: 5).ok
+            isGit && path != root && Git.run(["check-ignore", "-q", path], in: root, timeout: 5).ok
         }
         func walk(_ dir: String, depth: Int) {
             guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
@@ -88,7 +107,8 @@ public enum ArtifactRules {
             }
         }
         walk(root, depth: 0)
-        return found
+        // Report each tree once, at its highest regenerable level.
+        return found.filter { a in !found.contains { $0.path != a.path && a.path.hasPrefix($0.path + "/") } }
     }
 }
 
@@ -278,6 +298,7 @@ public final class Scanner {
             let v = verdict(branch: w.branch, head: w.head, dirty: wt.dirtyFiles, locked: w.isLocked,
                             prunable: w.isPrunable || !exists, last: wt.lastActivity, worktree: exists ? w.path : nil)
             wt.verdict = v.verdict; wt.reason = v.reason; wt.branchFullyMerged = v.branchFullyMerged
+            wt.processInside = exists && hasProcess(inside: w.path)
             wt.pr = w.branch.flatMap { prs[$0] }
             if let a = wt.lastActivity { latest = max(latest ?? a, a) }
             p.worktrees.append(wt)
@@ -300,6 +321,10 @@ public final class Scanner {
                 b.verdict = v.verdict; b.reason = v.reason; b.branchFullyMerged = v.branchFullyMerged
             }
             return b
+        }
+        p.backup = Backup.assess(repo: path, project: p)
+        p.processInside = processCwds.contains { cwd in
+            (cwd == path || cwd.hasPrefix(path + "/")) && !linkedPaths.contains { cwd == $0 || cwd.hasPrefix($0 + "/") }
         }
         return p
     }
@@ -337,6 +362,7 @@ public final class Scanner {
             projects[i].sizeBytes = sizes[projects[i].path] ?? 0
             for j in projects[i].artifacts.indices {
                 projects[i].artifacts[j].sizeBytes = sizes[projects[i].artifacts[j].path] ?? 0
+                projects[i].artifacts[j].modified = Paths.mtime(projects[i].artifacts[j].path)
             }
             projects[i].artifacts.sort { $0.sizeBytes > $1.sizeBytes }
             for j in projects[i].worktrees.indices {
@@ -344,6 +370,7 @@ public final class Scanner {
                 for k in projects[i].worktrees[j].artifacts.indices {
                     let path = projects[i].worktrees[j].artifacts[k].path
                     projects[i].worktrees[j].artifacts[k].sizeBytes = sizes[path] ?? 0
+                    projects[i].worktrees[j].artifacts[k].modified = Paths.mtime(path)
                 }
             }
         }

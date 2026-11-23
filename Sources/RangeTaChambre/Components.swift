@@ -79,6 +79,23 @@ extension Verdict {
     var isRemovable: Bool { [.done, .prunable, .stale, .review].contains(self) }
 }
 
+extension BackupSafety.Level {
+    var color: Color {
+        switch self {
+        case .recoverable: return .green
+        case .partly: return .orange
+        case .localOnly: return .secondary
+        }
+    }
+    var label: String {
+        switch self {
+        case .recoverable: return "recoverable"
+        case .partly: return "local-only work"
+        case .localOnly: return "no remote"
+        }
+    }
+}
+
 extension CacheEntry.Safety {
     var color: Color {
         switch self {

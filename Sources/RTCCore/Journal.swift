@@ -3,7 +3,10 @@ import Foundation
 /// One line of the action journal. A deletion is written twice with the same `id`:
 /// before acting (`result == "started"`), then with the outcome. Readers keep the last line per id.
 public struct JournalEntry: Codable, Identifiable, Hashable {
-    public enum Kind: String, Codable { case branch, worktree, restore, folder, docker, run }
+    public enum Kind: String, Codable {
+        case branch, worktree, restore, folder, docker, run
+        case backupExclude = "backup-exclude", backupInclude = "backup-include"
+    }
     public var id: String
     public var date: Date
     public var kind: Kind

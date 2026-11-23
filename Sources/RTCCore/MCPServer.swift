@@ -33,14 +33,15 @@ public final class MCPServer {
              ["refresh": refresh,
               "name": ["type": "string", "description": "Only projects whose name or path contains this text."]]),
         tool("cleanup_candidates",
-             "What can be tidied up: worktrees and branches whose work is merged, stale worktrees, and dependency/build folders of projects untouched for a long time. Each item has an `id` for the `clean` tool and a `confidence`: `safe` (finished work, regenerable folders of untouched projects), `review` (look first), or `dependencies` (node_modules/target/... inside a worktree that is still in use; the worktree, branch and uncommitted work are kept, but the folder must be reinstalled or rebuilt before working there again, so only clean those when the user asks).",
+             "What can be tidied up: worktrees and branches whose work is merged, stale worktrees, and dependency/build folders of projects untouched for a long time. Each item has an `id` for the `clean` tool and a `confidence`: `safe` (finished work, regenerable folders of untouched projects), `review` (look first), or `dependencies` (node_modules/target/.next/... of a project or worktree that is still in use; the checkout, branch and uncommitted work are kept, but the folder must be reinstalled or rebuilt before working there again, so only clean those when the user asks; `in_use` means a process runs in that checkout).",
              ["refresh": refresh]),
         tool("list_caches",
              "Machine-wide caches with their size: package manager stores, build caches, Docker images and build cache, test browsers, agent session history."),
         tool("clean",
              "Remove items returned by `cleanup_candidates` (by id) or caches from `list_caches` (as `cache:<id>`). Dry run by default. Worktrees are removed without --force, so uncommitted work is never lost; only regenerable folders are deleted. Ask the user before calling with dry_run=false.",
              ["ids": ["type": "array", "items": ["type": "string"], "description": "Candidate ids, or `cache:<id>`."],
-              "dry_run": ["type": "boolean", "description": "Default true: only report what would happen."]],
+              "dry_run": ["type": "boolean", "description": "Default true: only report what would happen."],
+              "confirm_images": ["type": "boolean", "description": "Required (true), with dry_run=false, to remove Docker images (`cache:docker-images`, `cache:docker-old-builds`). Show the dry run's image list to the user first."]],
              required: ["ids"], readOnly: false),
         tool("optimization_tips",
              "Machine-level settings that reduce the disk, RAM and CPU cost of coding agents (shared Cargo target dir, sccache, pnpm, backup exclusions...) and whether each is applied."),
@@ -65,6 +66,7 @@ public final class MCPServer {
         ]
         if let branch = c.branch { d["branch"] = branch }
         if c.kind == .worktree { d["also_deletes_branch"] = c.deleteBranch }
+        if c.confidence == .dependencies { d["in_use"] = c.inUse; d["artifact_kind"] = c.artifactKind?.rawValue ?? "" }
         return d
     }
 
@@ -103,6 +105,10 @@ public final class MCPServer {
                         "size": formatBytes(p.sizeBytes), "regenerable": formatBytes(p.artifactBytes),
                         "branch": p.currentBranch ?? "", "uncommitted_files": p.dirtyFiles,
                         "last_activity": relativeAge(p.lastActivity),
+                        "backup": p.backup.map { b -> [String: Any] in
+                            ["recoverable_from_remote": b.level.rawValue, "local_only_work": b.reasons,
+                             "excluded_from_time_machine": Backup.isExcluded(p.path)]
+                        } ?? [:],
                         "artifacts": p.artifacts.prefix(10).map { ["path": Paths.tilde($0.path), "size": formatBytes($0.sizeBytes)] },
                         "worktrees": p.worktrees.map { w -> [String: Any] in
                             ["path": Paths.tilde(w.path), "branch": w.branch ?? "(detached)", "state": w.verdict.rawValue,
@@ -144,6 +150,23 @@ public final class MCPServer {
                 if id.hasPrefix("cache:") {
                     guard let entry = caches.first(where: { "cache:\($0.id)" == id }) else {
                         results.append(["id": id, "ok": false, "message": "unknown or empty cache"]); continue
+                    }
+                    if Caches.imageEntryIDs.contains(entry.id) {
+                        guard let images = Caches.imagesToRemove(entry.id) else {
+                            results.append(["id": id, "ok": false, "message": "docker could not be queried; nothing removed"]); continue
+                        }
+                        if dryRun {
+                            results.append(["id": id, "ok": true, "would_free_at_least": formatBytes(images.reduce(0) { $0 + $1.uniqueBytes }),
+                                            "images": images.map { ["name": $0.name, "size": formatBytes($0.sizeBytes), "created": relativeAge($0.created)] }])
+                        } else if args["confirm_images"] as? Bool != true {
+                            results.append(["id": id, "ok": false,
+                                            "message": "refused: removing Docker images needs confirm_images=true, after showing the user the dry run's list"])
+                        } else {
+                            let o = Caches.removeImages(images, entryID: entry.id)
+                            freed += o.freedBytes
+                            results.append(["id": id, "ok": o.ok, "freed": formatBytes(o.freedBytes), "message": o.message])
+                        }
+                        continue
                     }
                     if dryRun {
                         results.append(["id": id, "would_free": formatBytes(entry.sizeBytes), "how": entry.commandLine ?? "empty the folder",

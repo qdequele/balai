@@ -119,12 +119,15 @@ installed copies would trust.
 ```
 rtc scan [--no-gh] [--json]   Find projects, worktrees and regenerable folders
 rtc todo [--rescan] [--json]  What can be tidied up, with ids
-rtc clean [--all] [--worktree-deps] [--yes]
+rtc clean [--all] [--deps] [--yes]
                               Clean the safe candidates; --all adds the ones to review,
-                              --worktree-deps adds dependency/build folders of worktrees you keep
+                              --deps adds every other dependency/build folder (--worktree-deps is an alias)
 rtc auto [--dry-run] [--force] Keep the obvious things tidy (only when autoTidy is on, or --force)
 rtc undo [--list] [<id>]      Recreate branches deleted by rtc or the app, from the journal
+rtc backup [exclude|include]  Git projects that could be cloned back, and Time Machine exclusions
 rtc caches                    Machine-wide caches (package managers, Docker, agents...)
+rtc caches clean <id> [--yes] Clean one cache; Docker images: two confirmations around the exact list
+                              (non-interactive: --yes --yes-really)
 rtc status [--json]           Disk, memory, load, running coding agents, limits
 rtc tips [apply <id>]         Optimizations for machines running coding agents
 rtc mcp                       Run the MCP server on stdio
@@ -172,12 +175,55 @@ Use the path of your `rtc` binary. The Optimizations screen can register it for 
 - Only known regenerable folder names are deleted, only inside your home directory and never a top-level folder.
   `target`, `.venv`, `build`, `Pods`, ... need their marker file (`Cargo.toml`, `pyvenv.cfg`, ...).
   Ambiguous names (`dist`, `build`, `out`, `coverage`, `.cache`, ...) are only deleted when git ignores them.
-- Deleting a worktree's dependencies keeps the worktree, its branch and its uncommitted work.
+  Extra Cargo target directories (`target-*` next to `Cargo.toml`, with Cargo's `CACHEDIR.TAG`) count as `target`, and a
+  tree is always reported once, at its highest regenerable level. Also covered: `.next`, `.turbo`, `.vite`, `.swc`,
+  `.astro`, `.docusaurus`, `.pnpm-store`, `test-results`, `playwright-report`, ... Folders holding local state
+  (`.vercel`, `.wrangler`, `.terraform`) and single files (`.eslintcache`, `*.tsbuildinfo`) are not touched.
+- Stale projects' folders are proposed (and preselected) in "Safe to clean". Every other dependency and build folder,
+  in main checkouts and worktrees alike, is listed under "Dependencies and build folders": never preselected, with
+  filters by kind and by folder age, and "select all shown" skips folders of a checkout where a process is running
+  ("in use"). Deleting them keeps the checkout, its branch and its uncommitted work.
 - Caches are cleaned with their own tool when there is one (`npm cache clean`, `brew cleanup`, ...). Docker volumes are never touched.
   "Older Docker builds" removes images superseded by a newer build of the same Compose service, plus untagged leftovers of rebuilds,
   without `--force`. It keeps the newest build of each service, every image a container uses, and all pulled images.
+  Removing images ("Docker images": every image no container uses; "Older Docker builds") takes two confirmations:
+  the second is a sheet listing the exact images (name, size, age, total), fetched at that moment, and nothing can be
+  removed if Docker cannot be queried. Exactly the listed images still eligible are removed, never a blanket prune.
+  MCP `clean` refuses these two ids with `dry_run=false` unless `confirm_images: true`; the dry run returns the list.
 - Optimizations edit one config file each, only when you click, and back it up next to it as `<file>.rtc-backup`
   (`~/.cargo/config.toml`, `~/.claude/settings.json`). Time Machine exclusions set the same sticky attribute `tmutil addexclusion` sets.
+
+## Whole projects and Time Machine
+
+A git project whose work is all on its remote can be cloned again, so backing it up mostly costs time and space. Each
+scan checks every git project, read-only:
+
+- a remote exists;
+- uncommitted files (main checkout and worktrees inside the project folder);
+- local branches and detached worktrees with commits no remote has (unpushed, or never pushed);
+- stashes;
+- git-ignored files that are not build or dependency folders and look precious: `.env*`, `*.db`, `*.sqlite*`, `*.pem`,
+  `*.key`, `*.p12`, `secrets*` (ignored folders are looked into, bounded).
+
+Each project is `recoverable` (remote, and nothing above), `partly` (remote, but something only lives here; the reasons
+are listed) or `local-only` (no remote). Excluding a whole project drops all of its local-only work from backups, so:
+
+- Optimizations > "Keep clonable projects out of Time Machine" opens a list where only `recoverable` projects are
+  preselected; `partly` ones can be ticked one by one (their reasons in orange, plus a confirmation); `local-only` ones
+  are never offered. The saved size is the project minus folders already excluded.
+- The Projects detail header shows whether the project is backed up, with an Exclude / Include toggle.
+- When an excluded project later gains local-only work, À ranger says so at the top, with "Include again".
+- Every change is journaled in `actions.jsonl` and can be undone (Include again, `rtc backup include`). Automatic
+  tidying never touches project-level exclusions. The exclusion is the same sticky attribute `tmutil addexclusion` sets.
+
+```sh
+rtc backup [--json]                     # classification, reasons, exclusion state
+rtc backup exclude <path>... [--force]  # --force needed for projects with local-only work; never without a remote
+rtc backup include <path>...
+```
+
+MCP `list_projects` reports each project's classification, local-only work and exclusion state; no MCP tool changes
+exclusions.
 
 ## Automatic tidying
 

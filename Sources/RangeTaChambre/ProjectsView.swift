@@ -91,6 +91,7 @@ struct ProjectDetail: View {
     @LocalState private var pendingArtifact: Artifact?
     @LocalState private var pendingWorktree: Worktree?
     @LocalState private var pendingBranch: BranchInfo?
+    @LocalState private var confirmingBackupExclusion = false
     /// Worktrees whose dependency and build folders are about to be deleted.
     @LocalState private var pendingDeps: [Worktree]?
 
@@ -178,6 +179,42 @@ struct ProjectDetail: View {
         }
     }
 
+    /// Time Machine state of the whole project, with a toggle.
+    private func backupRow(_ b: BackupSafety) -> some View {
+        let excluded = model.backupExcluded.contains(project.path)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: excluded ? "externaldrive.badge.xmark" : "externaldrive.badge.checkmark")
+                    .foregroundStyle(.secondary)
+                Badge(text: excluded ? "not in Time Machine" : "backed up", color: excluded ? .purple : .secondary)
+                Badge(text: b.level.label, color: b.level.color)
+                Spacer()
+                if model.busy.contains("backup:\(project.path)") {
+                    ProgressView().controlSize(.small)
+                } else if excluded {
+                    Button("Include in Time Machine") { model.setBackup([project], excluded: false) }
+                        .buttonStyle(.borderless)
+                } else {
+                    Button("Exclude from Time Machine") {
+                        if b.level == .recoverable { model.setBackup([project], excluded: true) } else { confirmingBackupExclusion = true }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(b.level == .localOnly)
+                    .help(b.level == .localOnly ? "No remote: Time Machine is its only backup" : "Leave the whole project out of backups; it can be cloned again")
+                }
+            }
+            if !b.reasons.isEmpty {
+                Text(b.reasons.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(excluded && b.level != .recoverable ? Color.orange : Color.secondary)
+            }
+        }
+        .confirmationDialog("Exclude \(project.name) from Time Machine?", isPresented: $confirmingBackupExclusion) {
+            Button("Exclude anyway", role: .destructive) { model.setBackup([project], excluded: true, force: true) }
+        } message: {
+            Text("This would no longer be in any backup: \(b.reasons.joined(separator: "; ")).")
+        }
+    }
+
     private var depsTitle: String {
         guard let deps = pendingDeps else { return "" }
         return deps.count == 1
@@ -198,6 +235,7 @@ struct ProjectDetail: View {
                 ForEach(project.stacks, id: \.self) { Badge(text: $0, color: .blue) }
                 if !project.isGit { Badge(text: "no git", color: .secondary) }
             }
+            if let b = project.backup { backupRow(b) }
             if let branch = project.currentBranch {
                 Label(branch + (project.dirtyFiles > 0 ? " · \(project.dirtyFiles) uncommitted" : ""),
                       systemImage: "arrow.triangle.branch")

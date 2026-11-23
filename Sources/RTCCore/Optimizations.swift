@@ -133,6 +133,12 @@ public enum Optimizations {
         return status == 0 ? nil : String(cString: strerror(errno))
     }
 
+    /// Removes the sticky exclusion, so the folder is backed up again. nil on success.
+    static func includeInBackup(_ path: String) -> String? {
+        guard isExcludedFromBackup(path) else { return nil }
+        return removexattr(path, tmAttribute, XATTR_NOFOLLOW) == 0 ? nil : String(cString: strerror(errno))
+    }
+
     static func claudeMCPRegistered() -> Bool {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: "\(Paths.home)/.claude.json")),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -240,6 +246,26 @@ public enum Optimizations {
                 note: "\(excluded)/\(artifacts.count) excluded", actionLabel: "Exclude them"))
         }
 
+        // Whole projects that can be cloned again
+        if let scan {
+            let git = scan.projects.filter { $0.backup != nil }
+            let candidates = git.filter { $0.backup?.level == .recoverable && !Backup.isExcluded($0.path) }
+            let excluded = git.filter { Backup.isExcluded($0.path) }
+            let stale = Backup.staleExclusions(scan)
+            let saved = candidates.reduce(Int64(0)) { $0 + Backup.savedBytes($1) }
+            var notes: [String] = []
+            if !excluded.isEmpty { notes.append("\(excluded.count) excluded") }
+            if !stale.isEmpty { notes.append("\(stale.count) excluded but with local-only work") }
+            list.append(Optimization(
+                id: "tm-projects", title: "Keep clonable projects out of Time Machine",
+                summary: candidates.isEmpty
+                    ? "No other project is fully recoverable from its remote right now."
+                    : "\(candidates.count) project\(candidates.count == 1 ? " is" : "s are") fully pushed and could be cloned again: \(formatBytes(saved)) less to back up.",
+                detail: "Excluding a whole project also drops what exists only on this Mac: uncommitted changes, unpushed commits and branches, stashes, and ignored files such as .env or local databases. Each project is checked for those first; projects without a remote are never proposed.",
+                state: .available, note: notes.joined(separator: " · "),
+                actionLabel: "Review projects…"))
+        }
+
         // Automatic tidying without the app open
         let agentInstalled = fm.fileExists(atPath: AutoTidy.agentPath)
         let autoOn = RTCConfig.load().autoTidy
@@ -275,6 +301,9 @@ public enum Optimizations {
             }
             try write(TomlLite.setting(section: section, key: key, rawValue: raw, in: config), to: cargoConfig)
             return "set \(section).\(key) = \(raw) in \(Paths.tilde(cargoConfig))"
+        }
+        if id == "tm-projects" {
+            throw CleanError(message: "pick projects in the app's Optimizations screen, or use `rtc backup exclude <path>`")
         }
         if ["mcp-claude", "cli-link"].contains(id), isTranslocated {
             throw CleanError(message: "the app runs from a temporary copy; \(translocatedNote)")

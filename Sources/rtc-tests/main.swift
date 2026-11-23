@@ -173,6 +173,27 @@ do {  // ParsingTests
         expect(Caches.parseDockerDate("2026-11-11T23:34:42.806592463Z") != nil)
     }
 
+    test("imageRemovalSelectionAndMCPConfirmation") {
+        func img(_ id: String, _ refs: [String], containers: Int) -> Caches.DockerImage {
+            Caches.DockerImage(id: id, refs: refs, created: daysAgo(3), service: nil, layers: ["l"],
+                               containers: containers, uniqueSize: 10, size: 100)
+        }
+        let images = [img("used", ["postgres:17"], containers: 1), img("free", ["ruby:4.0"], containers: 0),
+                      img("dangling", [], containers: 0)]
+        // `prune -a` semantics: every image no container uses, current ones included.
+        expect(Caches.selectImages("docker-images", from: images)?.map(\.id).sorted() == ["dangling", "free"])
+        expect(Caches.selectImages("docker-build", from: images) == nil)
+        // MCP never removes images without confirm_images=true, whatever Docker's state.
+        let server = MCPServer()
+        for id in ["cache:docker-images", "cache:docker-old-builds"] {
+            let response = server.handle(["jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                          "params": ["name": "clean", "arguments": ["ids": [id], "dry_run": false]]])
+            let text = (((response?["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            expect(!text.contains("\"freed\" : \"") || text.contains("\"freed\" : \"Zero KB\"") || text.contains("\"freed\" : \"0 bytes\""))
+            expect(text.contains("refused") || text.contains("unknown or empty cache") || text.contains("could not be queried"))
+        }
+    }
+
     test("tomlEditing") {
         let config = "[build]\njobs = 4\n\n[net]\ngit-fetch-with-cli = true\n"
         expect(TomlLite.value(section: "build", key: "jobs", in: config) == "4")
@@ -414,15 +435,71 @@ do {  // WorktreeDependencyTests
         let scan = ScanResult(date: now, roots: [], projects: [p], duration: 0, gitHubChecked: false)
         let all = Candidates.compute(scan, config: RTCConfig(), now: now)
         let deps = all.filter { $0.confidence == .dependencies }
-        expect(deps.map(\.path) == ["/r/.claude/worktrees/active/node_modules", "/r/.claude/worktrees/dirty/node_modules",
-                                    "/r/.claude/worktrees/locked/node_modules"])
+        // The main checkout of an active project is offered too (opt-in), alongside kept worktrees.
+        expect(deps.map(\.path) == ["/r/node_modules", "/r/.claude/worktrees/active/node_modules",
+                                    "/r/.claude/worktrees/dirty/node_modules", "/r/.claude/worktrees/locked/node_modules"])
         expect(deps.allSatisfy { $0.kind == .artifact && !$0.deleteBranch })
         expect(Set(all.map(\.id)).count == all.count)  // no duplicate ids
         expect(all.first { $0.path.hasSuffix("old-open-pr/node_modules") }?.confidence == .safe)
-        expect(!all.contains { $0.path == "/r/node_modules" })  // the project is not stale
+        expect(all.first { $0.path == "/r/node_modules" }?.confidence == .dependencies)  // not stale: opt-in only
         // Asking for specific worktrees (project screen) includes any state but prunable.
         let picked = Candidates.worktreeDependencies(scan, only: ["/r/.claude/worktrees/done", "/r/.claude/worktrees/gone"])
         expect(picked.map(\.path) == ["/r/.claude/worktrees/done/node_modules"])
+    }
+
+    test("dependencyFiltersAndInUse") {
+        func a(_ path: String, _ kind: ArtifactKind, _ size: Int64, days: Double) -> Artifact {
+            var x = Artifact(path: path, kind: kind, tool: "t", sizeBytes: size)
+            x.modified = daysAgo(days)
+            return x
+        }
+        var busy = Project(path: "/busy", isGit: true)
+        busy.lastActivity = daysAgo(1); busy.processInside = true
+        busy.artifacts = [a("/busy/node_modules", .deps, 500, days: 2), a("/busy/.next", .build, 300, days: 40)]
+        var quiet = Project(path: "/quiet", isGit: true)
+        quiet.lastActivity = daysAgo(3)
+        quiet.artifacts = [a("/quiet/.venv", .venv, 200, days: 100), a("/quiet/.turbo", .cache, 100, days: 10)]
+        var w = Worktree(path: "/quiet/.claude/worktrees/x", branch: "x", head: "h")
+        w.verdict = .active; w.lastActivity = daysAgo(1); w.processInside = true
+        w.artifacts = [a(w.path + "/target", .build, 400, days: 1)]
+        quiet.worktrees = [w]
+        let scan = ScanResult(date: now, roots: [], projects: [busy, quiet], duration: 0, gitHubChecked: false)
+
+        let deps = Candidates.dependencies(scan, now: now)
+        expect(deps.map(\.sizeBytes) == [500, 400, 300, 200, 100])  // sorted by size, main and worktree alike
+        expect(deps.first { $0.path == "/busy/node_modules" }?.owner == "main checkout")
+        expect(deps.first { $0.path.hasSuffix("/target") }?.owner == "worktree x")
+        expect(Set(deps.filter(\.inUse).map(\.path)) == ["/busy/node_modules", "/busy/.next", w.path + "/target"])
+        expect(Candidates.filter(deps, kinds: [.build], now: now).map(\.path) == [w.path + "/target", "/busy/.next"])
+        expect(Candidates.filter(deps, untouchedDays: 30, now: now).map(\.path) == ["/busy/.next", "/quiet/.venv"])
+        // "Select all shown" leaves folders under a running process alone.
+        expect(Candidates.selectable(deps).map(\.path) == ["/quiet/.venv", "/quiet/.turbo"])
+        expect(deps.first { $0.path == "/busy/node_modules" }?.detail.contains("active yesterday") == true)
+    }
+
+    test("nestedBuildFoldersAreOneItem") {
+        let fm = FileManager.default
+        let root = Paths.cacheDir + "/test-\(UUID().uuidString)"
+        defer { try? fm.removeItem(atPath: root) }
+        let repo = root + "/crate"
+        for dir in ["src", "target/debug/build", "target-sanitize-address/aarch64-apple-darwin/debug/build",
+                    "target-notes/build", "web/.next/cache", "web/.swc/plugins", "web/dist",
+                    "wordpress/wp-includes/js/dist", "vendor/phpunit/coverage/build"] {
+            try fm.createDirectory(atPath: repo + "/" + dir, withIntermediateDirectories: true)
+        }
+        fm.createFile(atPath: repo + "/Cargo.toml", contents: Data())
+        fm.createFile(atPath: repo + "/target/CACHEDIR.TAG", contents: Data())
+        fm.createFile(atPath: repo + "/target-sanitize-address/CACHEDIR.TAG", contents: Data())
+        try "target*\n.next\n.swc\ndist\nbuild\n/wordpress/\n/vendor/\n".write(toFile: repo + "/.gitignore", atomically: true, encoding: .utf8)
+        expect(Git.run(["init", "-q", "-b", "main"], in: repo).ok)
+        let found = Set(ArtifactRules.find(in: repo, isGit: true).map { String($0.path.dropFirst(repo.count + 1)) })
+        // One item per tree, at its top. target-notes has no CACHEDIR.TAG and is ignored as a whole, so its
+        // `build` is not ignored at its own level and does not count; nor do `dist`/`build` in ignored vendored trees.
+        expect(found == ["target", "target-sanitize-address", "web/.next", "web/.swc", "web/dist"])
+        expect(ArtifactRules.isKnownArtifact(repo + "/target-sanitize-address"))
+        expect(!ArtifactRules.isKnownArtifact(repo + "/target-notes"))
+        expectThrows { try Cleaner.validateArtifact(repo + "/target-notes") }
+        try Cleaner.validateArtifact(repo + "/target-sanitize-address")
     }
 
     test("worktreeDependencyDeletionKeepsTheWorktree") {
@@ -487,6 +564,118 @@ do {  // AgentSessionTests
         expect(byPid[15]?.launcher == "Claude")
         expect(byPid[23]?.launcher == "Claude Code background")
         expect(byPid[30]?.agent == "Codex" && byPid[30]?.processCount == 2)
+    }
+}
+
+do {  // BackupTests
+    test("backupClassificationOfRealRepos") {
+        let fm = FileManager.default
+        let root = Paths.cacheDir + "/test-\(UUID().uuidString)"
+        defer { try? fm.removeItem(atPath: root) }
+        let origin = root + "/origin.git", base = root + "/base"
+        @discardableResult func g(_ args: [String], _ dir: String) -> Bool {
+            Git.run(["-c", "user.name=t", "-c", "user.email=t@t"] + args, in: dir).ok
+        }
+        try fm.createDirectory(atPath: origin, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: base, withIntermediateDirectories: true)
+        expect(g(["init", "-q", "--bare", "-b", "main"], origin))
+        expect(g(["init", "-q", "-b", "main"], base))
+        try "node_modules\n.env\ndata/\n".write(toFile: base + "/.gitignore", atomically: true, encoding: .utf8)
+        try "hello\n".write(toFile: base + "/README.md", atomically: true, encoding: .utf8)
+        g(["add", "."], base)
+        expect(g(["commit", "-qm", "init"], base))
+        g(["remote", "add", "origin", origin], base)
+        expect(g(["push", "-q", "-u", "origin", "main"], base))
+
+        func clone(_ name: String) -> String {
+            let path = root + "/" + name
+            _ = Git.run(["clone", "-q", origin, path], in: root)
+            return path
+        }
+        var config = RTCConfig()
+        config.useGitHub = false
+        func safety(_ path: String) -> BackupSafety? { Backup.assess(path: path, config: config)?.backup }
+
+        // Clean and pushed; an ignored dependency folder does not count.
+        let clean = clone("clean")
+        try fm.createDirectory(atPath: clean + "/node_modules/pkg", withIntermediateDirectories: true)
+        fm.createFile(atPath: clean + "/node_modules/pkg/index.js", contents: Data("x".utf8))
+        expect(safety(clean)?.level == .recoverable)
+        expect(safety(clean)?.reasons.isEmpty == true)
+
+        let unpushed = clone("unpushed")
+        expect(g(["commit", "-q", "--allow-empty", "-m", "local"], unpushed))
+        expect(safety(unpushed).map { $0.level == .partly && $0.unpushedBranches == ["main"] } == true)
+
+        let branch = clone("branch")
+        expect(g(["checkout", "-q", "-b", "feature"], branch))
+        expect(g(["commit", "-q", "--allow-empty", "-m", "feature work"], branch))
+        expect(g(["checkout", "-q", "main"], branch))
+        expect(safety(branch).map { $0.level == .partly && $0.unpushedBranches == ["feature"] } == true)
+
+        let stash = clone("stash")
+        try "changed\n".write(toFile: stash + "/README.md", atomically: true, encoding: .utf8)
+        expect(g(["stash", "-q"], stash))
+        expect(safety(stash).map { $0.level == .partly && $0.stashes == 1 && $0.uncommitted == 0 } == true)
+
+        let dirty = clone("dirty")
+        fm.createFile(atPath: dirty + "/new.txt", contents: Data("x".utf8))
+        expect(safety(dirty).map { $0.level == .partly && $0.uncommitted == 1 } == true)
+
+        let env = clone("env")
+        fm.createFile(atPath: env + "/.env", contents: Data("SECRET=1".utf8))
+        try fm.createDirectory(atPath: env + "/data", withIntermediateDirectories: true)
+        fm.createFile(atPath: env + "/data/app.sqlite", contents: Data("db".utf8))
+        let envSafety = safety(env)
+        expect(envSafety?.level == .partly)
+        expect(Set(envSafety?.preciousIgnored ?? []) == [".env", "data/app.sqlite"])
+
+        let local = root + "/local"
+        try fm.createDirectory(atPath: local, withIntermediateDirectories: true)
+        expect(g(["init", "-q", "-b", "main"], local))
+        expect(g(["commit", "-q", "--allow-empty", "-m", "only here"], local))
+        expect(safety(local)?.level == .localOnly)
+    }
+
+    test("backupExclusionRoundTripIsJournaled") {
+        let fm = FileManager.default
+        let dir = Paths.cacheDir + "/test-\(UUID().uuidString)"
+        defer { try? fm.removeItem(atPath: dir) }
+        try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func tmutil() -> String { Shell.run("/usr/bin/tmutil", ["isexcluded", dir], timeout: 30).stdout }
+        // Under ~/Library/Caches tmutil reports everything as excluded; only trust it when it says Included.
+        let tmutilMeaningful = tmutil().contains("[Included]")
+
+        var p = Project(path: dir, isGit: true)
+        p.backup = .classify(hasRemote: true, uncommitted: 0, unpushedBranches: [], stashes: 0,
+                             preciousIgnored: [], preciousIgnoredCount: 0, otherIgnoredCount: 0)
+        expect(!Backup.isExcluded(dir))
+        _ = try Backup.exclude(p)
+        expect(Backup.isExcluded(dir))
+        if tmutilMeaningful { expect(tmutil().contains("[Excluded]")) }
+        _ = try Backup.include(path: dir)
+        expect(!Backup.isExcluded(dir))
+        if tmutilMeaningful { expect(tmutil().contains("[Included]")) }
+
+        // Local-only work is refused unless forced; no remote is refused always.
+        p.backup = .classify(hasRemote: true, uncommitted: 2, unpushedBranches: [], stashes: 0,
+                             preciousIgnored: [], preciousIgnoredCount: 0, otherIgnoredCount: 0)
+        expectThrows { _ = try Backup.exclude(p) }
+        expect(!Backup.isExcluded(dir))
+        _ = try Backup.exclude(p, force: true)
+        expect(Backup.isExcluded(dir))
+        var scanP = p
+        scanP.sizeBytes = 10
+        let scan = ScanResult(date: now, roots: [], projects: [scanP], duration: 0, gitHubChecked: false)
+        expect(Backup.staleExclusions(scan).map(\.path) == [dir])  // excluded but no longer recoverable
+        _ = try Backup.include(path: dir)
+        p.backup = .classify(hasRemote: false, uncommitted: 0, unpushedBranches: [], stashes: 0,
+                             preciousIgnored: [], preciousIgnoredCount: 0, otherIgnoredCount: 0)
+        expectThrows { _ = try Backup.exclude(p, force: true) }
+        expect(!Backup.isExcluded(dir))
+
+        let kinds = Journal.entries().filter { $0.repo == dir }.map(\.kind)
+        expect(kinds.filter { $0 == .backupExclude }.count == 2 && kinds.filter { $0 == .backupInclude }.count == 2)
     }
 }
 

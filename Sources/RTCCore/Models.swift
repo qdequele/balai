@@ -18,6 +18,8 @@ public struct Artifact: Codable, Identifiable, Hashable {
     public var kind: ArtifactKind
     public var tool: String
     public var sizeBytes: Int64 = 0
+    /// Modification time of the folder itself, read when it is measured.
+    public var modified: Date?
     public var id: String { path }
     public var name: String { (path as NSString).lastPathComponent }
 }
@@ -59,6 +61,8 @@ public struct Worktree: Codable, Identifiable, Hashable {
     public var reason = ""
     /// PR is merged and the local tip is contained in it, so `git branch -D` loses nothing.
     public var branchFullyMerged = false
+    /// A running process has its working directory inside the worktree.
+    public var processInside: Bool?
     public var id: String { path }
     public var name: String { (path as NSString).lastPathComponent }
     public var isAgentWorktree: Bool {
@@ -99,6 +103,10 @@ public struct Project: Codable, Identifiable, Hashable {
     public var worktrees: [Worktree] = []
     /// Local branches other than the default one.
     public var branches: [BranchInfo] = []
+    /// Could this project be cloned back from its remote without losing anything? Git projects only.
+    public var backup: BackupSafety?
+    /// A running process works in the main checkout (outside its linked worktrees).
+    public var processInside: Bool?
     public var id: String { path }
     public var name: String { (path as NSString).lastPathComponent }
     public var artifactBytes: Int64 {

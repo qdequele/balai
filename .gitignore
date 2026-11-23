@@ -4,3 +4,5 @@ build/
 *.rtc-backup
 sparkle-private.key
 *.private.key
+Sparkle-*.tar.xz
+/sparkle/

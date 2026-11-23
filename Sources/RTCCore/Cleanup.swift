@@ -25,6 +25,17 @@ public struct Candidate: Codable, Identifiable, Hashable {
     public var deleteBranch = false
     public var forceDeleteBranch = false
     public var isPrunable = false
+    // Opt-in folders (`dependencies`): what the filters need.
+    public var artifactKind: ArtifactKind?
+    public var tool: String?
+    /// Modification time of the folder itself.
+    public var folderModified: Date?
+    /// Last activity of the checkout or worktree that owns the folder.
+    public var ownerActivity: Date?
+    /// A running process works in the owning checkout (deleting node_modules under a dev server breaks it).
+    public var inUse = false
+    /// "main checkout" or "worktree <branch>".
+    public var owner: String?
 
     public init(id: String, kind: Kind, confidence: Confidence, title: String, detail: String,
                 projectName: String, repoPath: String, path: String, branch: String?, sizeBytes: Int64,
@@ -81,33 +92,72 @@ public enum Candidates {
             }
         }
         let listed = Set(result.map(\.id))
-        result += worktreeDependencies(scan).filter { !listed.contains($0.id) }
+        result += dependencies(scan, now: now).filter { !listed.contains($0.id) }
+        return result.sorted { $0.sizeBytes > $1.sizeBytes }
+    }
+
+    /// Every dependency and build folder that is not already proposed: main checkouts and
+    /// kept worktrees alike. Opt-in (`dependencies`), never preselected.
+    public static func dependencies(_ scan: ScanResult, now: Date = Date()) -> [Candidate] {
+        var result = scan.projects.flatMap { p in p.artifacts.filter { $0.sizeBytes > 0 }.map { dependency($0, mainOf: p, now: now) } }
+        result += worktreeDependencies(scan, now: now)
         return result.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
     /// Dependency and build folders inside worktrees that are kept (not proposed for
     /// removal), whatever their state: deleting them never touches the worktree, its
     /// branch or uncommitted work, only regenerable folders.
-    public static func worktreeDependencies(_ scan: ScanResult, only worktrees: Set<String>? = nil) -> [Candidate] {
+    public static func worktreeDependencies(_ scan: ScanResult, only worktrees: Set<String>? = nil, now: Date = Date()) -> [Candidate] {
         var result: [Candidate] = []
         for p in scan.projects {
             for w in p.worktrees where w.verdict != .prunable && (worktrees?.contains(w.path) ?? true) {
                 if worktrees == nil, [.done, .stale, .review].contains(w.verdict) { continue }  // the whole worktree is a candidate
                 for a in w.artifacts where a.sizeBytes > 0 {
-                    result.append(dependency(a, in: w, of: p))
+                    result.append(dependency(a, in: w, of: p, now: now))
                 }
             }
         }
         return result.sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
-    public static func dependency(_ a: Artifact, in w: Worktree, of p: Project) -> Candidate {
+    public static func dependency(_ a: Artifact, in w: Worktree, of p: Project, now: Date = Date()) -> Candidate {
         let state = w.verdict == .active ? "" : ", \(w.verdict.rawValue)"
-        return Candidate(
+        var c = Candidate(
             id: "artifact:\(a.path)", kind: .artifact, confidence: .dependencies, title: Paths.tilde(a.path),
-            detail: "\(a.kind.label) in worktree \(w.branch ?? w.name)\(state); worktree and branch kept",
+            detail: describe(a, owner: "worktree \(w.branch ?? w.name)\(state)", active: w.lastActivity, now: now)
+                + "; worktree and branch kept",
             projectName: p.name, repoPath: p.path, path: a.path, branch: w.branch, sizeBytes: a.sizeBytes)
+        c.artifactKind = a.kind; c.tool = a.tool; c.folderModified = a.modified
+        c.ownerActivity = w.lastActivity; c.inUse = w.processInside ?? false; c.owner = "worktree \(w.branch ?? w.name)"
+        return c
     }
+
+    public static func dependency(_ a: Artifact, mainOf p: Project, now: Date = Date()) -> Candidate {
+        var c = Candidate(
+            id: "artifact:\(a.path)", kind: .artifact, confidence: .dependencies, title: Paths.tilde(a.path),
+            detail: describe(a, owner: "main checkout", active: p.lastActivity, now: now),
+            projectName: p.name, repoPath: p.path, path: a.path, branch: nil, sizeBytes: a.sizeBytes)
+        c.artifactKind = a.kind; c.tool = a.tool; c.folderModified = a.modified
+        c.ownerActivity = p.lastActivity; c.inUse = p.processInside ?? false; c.owner = "main checkout"
+        return c
+    }
+
+    static func describe(_ a: Artifact, owner: String, active: Date?, now: Date) -> String {
+        [a.kind.label, a.tool, owner, "active \(relativeAge(active, now: now))"].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The quick filters of the opt-in section: kinds, and folders untouched for at least `untouchedDays`.
+    public static func filter(_ items: [Candidate], kinds: Set<ArtifactKind>? = nil, untouchedDays: Int? = nil,
+                              now: Date = Date()) -> [Candidate] {
+        items.filter { c in
+            let kindOK = kinds.map { k in c.artifactKind.map(k.contains) ?? false } ?? true
+            let ageOK = untouchedDays.map { d in c.folderModified.map { now.timeIntervalSince($0) >= Double(d) * 86400 } ?? false } ?? true
+            return kindOK && ageOK
+        }
+    }
+
+    /// What "select all shown" takes: never folders under a running process.
+    public static func selectable(_ items: [Candidate]) -> [Candidate] { items.filter { !$0.inUse } }
 }
 
 public struct CleanOutcome: Codable, Identifiable {
@@ -132,7 +182,7 @@ public enum Cleaner {
         guard std.dropFirst(Paths.home.count).split(separator: "/").count >= 3 else {
             throw CleanError(message: "refusing to delete a top-level folder: \(path)")
         }
-        guard ArtifactRules.allNames.contains((std as NSString).lastPathComponent) else {
+        guard ArtifactRules.isKnownArtifact(std) else {
             throw CleanError(message: "not a known artifact folder: \(path)")
         }
         guard Paths.isRealDirectory(std) else {

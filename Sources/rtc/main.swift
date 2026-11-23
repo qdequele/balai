@@ -7,16 +7,24 @@ let usage = """
     USAGE
       rtc scan [--no-gh] [--json]   Find projects, worktrees and regenerable folders
       rtc todo [--rescan]           What can be tidied up, with ids
-      rtc clean [--all] [--worktree-deps] [--yes]
+      rtc clean [--all] [--deps] [--yes]
                                     Clean the safe candidates (--all: also the ones to review,
-                                    --worktree-deps: also dependency/build folders of kept worktrees)
+                                    --deps: also every other dependency/build folder, in use or not;
+                                    --worktree-deps is an alias)
       rtc auto [--dry-run] [--force]
                                     Keep obvious things tidy (needs autoTidy: true in the
                                     config, or --force); --dry-run only shows the plan
       rtc undo [--list] [<id>] [--yes]
                                     Recreate branches deleted by rtc or the app (journal:
                                     ~/Library/Logs/range-ta-chambre/actions.jsonl)
+      rtc backup [--json]           Which git projects could be cloned back, and their Time Machine state
+      rtc backup exclude <path>... [--force]
+                                    Leave projects out of Time Machine (recoverable ones; --force
+                                    for projects with local-only work, never without a remote)
+      rtc backup include <path>...  Back them up again
       rtc caches                    Machine-wide caches (package managers, Docker, agents...)
+      rtc caches clean <id> [--yes] Clean one cache; Docker images ask twice, after listing them
+                                    (or --yes --yes-really)
       rtc status [--json]           Disk, memory, load, running coding agents, limits
       rtc tips [apply <id>]         Optimizations for machines running coding agents
       rtc mcp                       Run the MCP server on stdio
@@ -77,11 +85,11 @@ func printCandidates(_ candidates: [Candidate]) {
         guard !items.isEmpty else { continue }
         let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
         let title = group == .safe ? "Safe to clean" : group == .review ? "Worth a look"
-            : "Worktree dependencies (opt-in: rtc clean --worktree-deps)"
+            : "Dependencies and build folders (opt-in: rtc clean --deps)"
         print(style("\n\(title) (\(formatBytes(total)))", "1"))
         for c in items {
             let what = c.kind == .artifact ? c.title : "\(c.projectName) \(c.kind.rawValue) \(c.title)"
-            print("  \(size(c.sizeBytes))  \(what)  \(style(c.detail, "2"))")
+            print("  \(size(c.sizeBytes))  \(what)  \(style(c.detail, "2"))\(c.inUse ? style("  in use", "33") : "")")
         }
     }
 }
@@ -103,7 +111,7 @@ case "scan":
     let finished = candidates.filter { $0.confidence != .dependencies }
     let deps = candidates.filter { $0.confidence == .dependencies }
     print("\n\(finished.count) things to tidy up (\(formatBytes(finished.reduce(0) { $0 + $1.sizeBytes })))"
-          + ", plus \(formatBytes(deps.reduce(0) { $0 + $1.sizeBytes })) of worktree dependencies. See `rtc todo`.")
+          + ", plus \(formatBytes(deps.reduce(0) { $0 + $1.sizeBytes })) of other dependency and build folders. See `rtc todo`.")
 
 case "todo":
     let scan = storedScan()
@@ -118,7 +126,7 @@ case "clean":
     var candidates = Candidates.compute(scan, config: RTCConfig.load())
     var groups: Set<Candidate.Confidence> = [.safe]
     if flag("--all") { groups.insert(.review) }
-    if flag("--worktree-deps") { groups.insert(.dependencies) }
+    if flag("--deps") || flag("--worktree-deps") { groups.insert(.dependencies) }
     candidates = candidates.filter { groups.contains($0.confidence) }
     if candidates.isEmpty { print("C'est propre. Nothing to clean."); break }
     printCandidates(candidates)
@@ -196,7 +204,93 @@ case "undo":
         print("  \(r.ok ? style("ok", "32") : style("skipped", "31"))  \(e.branch ?? ""): \(r.message)")
     }
 
+case "backup":
+    let sub = args.first(where: { !$0.hasPrefix("--") })
+    let paths = args.filter { !$0.hasPrefix("--") }.dropFirst().map {
+        URL(fileURLWithPath: Paths.expand($0)).standardizedFileURL.path
+    }
+    switch sub {
+    case "exclude":
+        if paths.isEmpty { stderr("usage: rtc backup exclude <path>... [--force]"); exit(2) }
+        var failed = false
+        for path in paths {
+            guard let p = Backup.assess(path: path) else { print("  \(style("skipped", "31"))  \(path): not a git project root"); failed = true; continue }
+            do { print("  \(style("ok", "32"))  " + (try Backup.exclude(p, force: flag("--force")))) }
+            catch { print("  \(style("refused", "31"))  \(error.localizedDescription)"); failed = true }
+        }
+        if failed { exit(1) }
+    case "include":
+        if paths.isEmpty { stderr("usage: rtc backup include <path>..."); exit(2) }
+        for path in paths {
+            do { print("  \(style("ok", "32"))  " + (try Backup.include(path: path))) }
+            catch { print("  \(style("failed", "31"))  \(error.localizedDescription)") }
+        }
+    default:
+        let scan = storedScan()
+        let git = scan.projects.filter { $0.isGit && $0.backup != nil }
+        if flag("--json") {
+            struct Row: Encodable {
+                var path: String; var level: String; var reasons: [String]; var excluded: Bool
+                var sizeBytes: Int64; var savedBytes: Int64
+            }
+            print(encode(git.map {
+                Row(path: $0.path, level: $0.backup!.level.rawValue, reasons: $0.backup!.reasons,
+                    excluded: Backup.isExcluded($0.path), sizeBytes: $0.sizeBytes, savedBytes: Backup.savedBytes($0))
+            }))
+            break
+        }
+        for level in [BackupSafety.Level.recoverable, .partly, .localOnly] {
+            let items = git.filter { $0.backup?.level == level }
+            guard !items.isEmpty else { continue }
+            let title = level == .recoverable ? "Recoverable from the remote" : level == .partly ? "Has local-only work" : "No remote (never excluded)"
+            print(style("\n\(title) (\(items.count))", "1"))
+            for p in items {
+                let state = Backup.isExcluded(p.path) ? style("excluded", "33") : "backed up"
+                let reasons = p.backup!.reasons.joined(separator: "; ")
+                print("  \(size(Backup.savedBytes(p)))  \(pad(p.name, 28)) \(pad(state, 10)) \(style(reasons, "2"))")
+            }
+        }
+        let stale = Backup.staleExclusions(scan)
+        if !stale.isEmpty {
+            print(style("\nExcluded from backup but with local-only work:", "31"))
+            for p in stale { print("  \(p.name): \(p.backup!.reasons.joined(separator: "; ")). Fix: rtc backup include \(Paths.tilde(p.path))") }
+        }
+        print(style("\nScanned \(relativeAge(scan.date)). Exclude with `rtc backup exclude <path>`.", "2"))
+    }
+
 case "caches":
+    func ask(_ question: String) -> Bool {
+        print(question + " [y/N] ", terminator: "")
+        return readLine().map { ["y", "yes", "o", "oui"].contains($0.lowercased()) } ?? false
+    }
+    if args.first == "clean" {
+        guard let id = args.dropFirst().first(where: { !$0.hasPrefix("--") }) else {
+            stderr("usage: rtc caches clean <id> [--yes] [--yes-really]   (ids: rtc caches --json)"); exit(2)
+        }
+        guard let entry = Caches.scan().first(where: { $0.id == id }) else { stderr("unknown or empty cache: \(id)"); exit(1) }
+        guard entry.canClean else { print("\(entry.name) is informational: \(entry.detail)"); break }
+        if Caches.imageEntryIDs.contains(id) {
+            // Two confirmations, the second one after the exact list.
+            guard let items = Caches.imagesToRemove(id) else { print("Docker could not be queried; nothing removed."); exit(1) }
+            if items.isEmpty { print("No image to remove."); break }
+            print(style("\(entry.name): \(entry.detail)", "1"))
+            if !flag("--yes"), !ask("Continue to the list of images?") { print("Nothing was touched."); break }
+            for item in items { print("  \(size(item.sizeBytes))  \(pad(relativeAge(item.created), 14)) \(item.name)") }
+            print("\(items.count) images, frees at least \(formatBytes(items.reduce(0) { $0 + $1.uniqueBytes })).")
+            if id == "docker-images" { print(style("These are current, usable images: they will have to be pulled or rebuilt.", "33")) }
+            if !(flag("--yes") && flag("--yes-really")), !ask("Really remove these \(items.count) images?") {
+                print("Nothing was touched."); break
+            }
+            let outcome = Caches.removeImages(items, entryID: id)
+            print("  \(outcome.ok ? style("ok", "32") : style("partly", "31"))  \(outcome.message), \(formatBytes(outcome.freedBytes)) freed")
+            break
+        }
+        print("\(entry.name): \(entry.detail)")
+        if !flag("--yes"), !ask("Clean it (\(entry.commandLine ?? "empties the folder"))?") { print("Nothing was touched."); break }
+        let outcome = Caches.clean(entry)
+        print("  \(outcome.ok ? style("ok", "32") : style("failed", "31"))  \(outcome.message), \(formatBytes(outcome.freedBytes)) freed")
+        break
+    }
     let caches = Caches.scan()
     if flag("--json") { print(encode(caches)); break }
     var category = ""

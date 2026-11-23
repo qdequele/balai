@@ -72,6 +72,9 @@ final class AppModel: ObservableObject {
     @Published var notice: Notice?
     /// Deleted branches from the action journal that can still be restored, newest first.
     @Published var deletedBranches: [JournalEntry] = []
+    /// Git projects whose root carries the Time Machine exclusion.
+    @Published var backupExcluded = Set<String>()
+    @Published var showBackupSheet = false
     /// Latest automatic tidy run, from the journal.
     @Published var lastAutoRun: JournalEntry?
     @Published var autoTidyRunning = false
@@ -89,10 +92,50 @@ final class AppModel: ObservableObject {
         recompute(selectSafe: true)
         stats = SystemStats.snapshot(config: config, includeProcesses: false)
         refreshJournal()
+        refreshBackupState()
         // Debug: `--section tidy|projects|caches|agents|tips` opens on that screen.
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--section"), i + 1 < args.count, let item = SidebarItem(rawValue: args[i + 1]) {
             section = item
+        }
+    }
+
+    // MARK: Time Machine, whole projects
+
+    func refreshBackupState() {
+        let paths = (scan?.projects ?? []).filter { $0.backup != nil }.map(\.path)
+        backupExcluded = Set(paths.filter(Backup.isExcluded))
+    }
+
+    /// Excluded projects that gained local-only work since: that work is not backed up.
+    var staleExclusions: [Project] {
+        (scan?.projects ?? []).filter { p in
+            backupExcluded.contains(p.path) && (p.backup.map { $0.level != .recoverable } ?? false)
+        }
+    }
+
+    func setBackup(_ projects: [Project], excluded: Bool, force: Bool = false) {
+        guard !projects.isEmpty else { return }
+        projects.forEach { busy.insert("backup:\($0.path)") }
+        Task {
+            let results: [(String, String, Bool)] = await background {
+                projects.map { p in
+                    do {
+                        return (p.name, excluded ? try Backup.exclude(p, force: force) : try Backup.include(path: p.path), true)
+                    } catch {
+                        return (p.name, error.localizedDescription, false)
+                    }
+                }
+            }
+            projects.forEach { busy.remove("backup:\($0.path)") }
+            refreshBackupState()
+            let failures = results.filter { !$0.2 }.map(\.1)
+            let done = results.count - failures.count
+            notice = Notice(
+                title: excluded ? "\(done) project\(done == 1 ? "" : "s") left out of Time Machine"
+                                : "\(done) project\(done == 1 ? "" : "s") backed up again",
+                details: failures, isError: !failures.isEmpty)
+            await refreshTips()
         }
     }
 
@@ -206,6 +249,7 @@ final class AppModel: ObservableObject {
             scan = result
             isScanning = false
             recompute(selectSafe: true)
+            refreshBackupState()
             await refreshTips()
         }
     }
@@ -309,6 +353,21 @@ final class AppModel: ObservableObject {
         clean(worktrees.flatMap { w in
             w.artifacts.filter { $0.sizeBytes > 0 }.map { Candidates.dependency($0, in: w, of: project) }
         })
+    }
+
+    /// Second step of image removal: exactly the images the user reviewed.
+    func removeImages(_ cache: CacheEntry, items: [Caches.ImageRemoval]) {
+        busy.insert("cache:\(cache.id)")
+        Task {
+            let outcome = await background { Caches.removeImages(items, entryID: cache.id) }
+            busy.remove("cache:\(cache.id)")
+            notice = Notice(
+                title: outcome.ok ? "\(cache.name): \(outcome.message), \(formatBytes(outcome.freedBytes)) freed." : "\(cache.name) was not fully cleaned",
+                details: outcome.ok ? [] : [outcome.message], isError: !outcome.ok)
+            cachesLoading = false
+            refreshCaches()
+            refreshQuickStats()
+        }
     }
 
     func clean(_ cache: CacheEntry) {

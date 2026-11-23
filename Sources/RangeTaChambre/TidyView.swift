@@ -4,11 +4,17 @@ import SwiftUI
 struct TidyView: View {
     @EnvironmentObject var model: AppModel
     @LocalState private var confirming = false
+    /// Quick filters of the opt-in section.
+    @LocalState private var kindFilter: ArtifactKind?
+    @LocalState private var untouchedDays = 0
 
     private var safe: [Candidate] { model.candidates.filter { $0.confidence == .safe } }
     private var review: [Candidate] { model.candidates.filter { $0.confidence == .review } }
     /// Already sorted by size by `Candidates.compute`.
     private var dependencies: [Candidate] { model.candidates.filter { $0.confidence == .dependencies } }
+    private var shownDependencies: [Candidate] {
+        Candidates.filter(dependencies, kinds: kindFilter.map { [$0] }, untouchedDays: untouchedDays > 0 ? untouchedDays : nil)
+    }
     private var chosen: [Candidate] { model.candidates.filter { model.selected.contains($0.id) } }
 
     private func count(_ kind: Candidate.Kind) -> Int { chosen.filter { $0.kind == kind }.count }
@@ -24,7 +30,7 @@ struct TidyView: View {
     }
 
     var body: some View {
-        if model.candidates.isEmpty && model.deletedBranches.isEmpty && model.lastAutoRun == nil {
+        if model.candidates.isEmpty && model.deletedBranches.isEmpty && model.lastAutoRun == nil && model.staleExclusions.isEmpty {
             EmptyState(
                 icon: "bed.double.fill",
                 title: model.scan == nil ? "Nothing scanned yet" : "C'est propre.",
@@ -33,6 +39,33 @@ struct TidyView: View {
                     : "No merged worktree, no stale build folder. Projects untouched for \(model.config.staleDays) days will show up here.")
         } else {
             List {
+                if !model.staleExclusions.isEmpty {
+                    Section {
+                        ForEach(model.staleExclusions) { p in
+                            HStack(spacing: 10) {
+                                Image(systemName: "externaldrive.badge.exclamationmark").foregroundStyle(.orange).frame(width: 20)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.name)
+                                    Text(p.backup?.reasons.joined(separator: " · ") ?? "").font(.caption).foregroundStyle(.orange).lineLimit(2)
+                                }
+                                Spacer()
+                                if model.busy.contains("backup:\(p.path)") {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Button("Include again") { model.setBackup([p], excluded: false) }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Excluded from backup but has local-only work").font(.headline).foregroundStyle(.primary)
+                            Text("These projects are left out of Time Machine, and now hold work their remote does not have.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
                 if !safe.isEmpty {
                     Section {
                         ForEach(safe) { CandidateRow(candidate: $0) }
@@ -74,11 +107,12 @@ struct TidyView: View {
                 }
                 if !dependencies.isEmpty {
                     Section {
-                        ForEach(dependencies) { CandidateRow(candidate: $0) }
+                        if shownDependencies.isEmpty {
+                            Text("No folder matches these filters.").foregroundStyle(.secondary)
+                        }
+                        ForEach(shownDependencies) { CandidateRow(candidate: $0) }
                     } header: {
-                        header("Worktree dependencies",
-                               "node_modules, target… inside worktrees you keep. The worktree, its branch and uncommitted work stay; reinstall or rebuild before working there again.",
-                               dependencies)
+                        dependenciesHeader
                     }
                 }
             }
@@ -109,6 +143,52 @@ struct TidyView: View {
                 if all { model.selected.subtract(ids) } else { model.selected.formUnion(ids) }
             }
             .buttonStyle(.link)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var dependenciesHeader: some View {
+        let shown = shownDependencies
+        let selectable = Candidates.selectable(shown)
+        let ids = Set(selectable.map(\.id))
+        let allShown = !ids.isEmpty && ids.isSubset(of: model.selected)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Dependencies and build folders").font(.headline).foregroundStyle(.primary)
+                    Text("node_modules, .next, target, .venv… of projects and worktrees you are still using. Nothing else is touched; reinstall or rebuild before working there again.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(formatBytes(dependencies.reduce(0) { $0 + $1.sizeBytes })).monospacedDigit().foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                Picker("Kind", selection: $kindFilter) {
+                    Text("All kinds").tag(ArtifactKind?.none)
+                    Text("Dependencies").tag(ArtifactKind?.some(.deps))
+                    Text("Build output").tag(ArtifactKind?.some(.build))
+                    Text("Caches").tag(ArtifactKind?.some(.cache))
+                    Text("Virtualenvs").tag(ArtifactKind?.some(.venv))
+                }
+                .fixedSize()
+                Picker("Untouched for", selection: $untouchedDays) {
+                    Text("Any age").tag(0)
+                    Text("7 days").tag(7)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                }
+                .fixedSize()
+                Spacer()
+                Text("\(shown.count) shown · \(formatBytes(shown.reduce(0) { $0 + $1.sizeBytes }))")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Button(allShown ? "Select none" : "Select all shown") {
+                    if allShown { model.selected.subtract(ids) } else { model.selected.formUnion(ids) }
+                }
+                .buttonStyle(.link)
+                .disabled(ids.isEmpty)
+                .help("Folders marked “in use” are left out; tick them by hand if you mean it.")
+            }
+            .font(.callout)
         }
         .padding(.vertical, 4)
     }
@@ -200,6 +280,10 @@ struct CandidateRow: View {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if candidate.inUse {
+                Badge(text: "in use", color: .orange)
+                    .help("A process runs in this checkout: deleting its dependencies can break a running dev server.")
+            }
             if model.busy.contains(candidate.id) { ProgressView().controlSize(.small) }
             SizeText(bytes: candidate.sizeBytes)
         }
