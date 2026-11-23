@@ -28,7 +28,9 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
         let key = (info["SUPublicEDKey"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
-        if Bundle.main.bundleIdentifier == nil || Bundle.main.bundleURL.pathExtension != "app" {
+        if AppModel.isDemo {
+            disabledReason = "Updates are off in demo mode."
+        } else if Bundle.main.bundleIdentifier == nil || Bundle.main.bundleURL.pathExtension != "app" {
             disabledReason = "Updates only work in the app bundle (scripts/bundle.sh)."
         } else if key.isEmpty {
             disabledReason = "This build has no update signing key (sparkle-public-key.txt), so updates are off."

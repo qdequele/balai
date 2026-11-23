@@ -679,6 +679,26 @@ do {  // BackupTests
     }
 }
 
+do {  // DemoTests
+    test("demoDataIsFictional") {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let scan = DemoData.scan(now: now)
+        let blobs = [try encoder.encode(scan), try encoder.encode(DemoData.stats(now: now)), try encoder.encode(DemoData.caches()),
+                     try encoder.encode(DemoData.tips()), try encoder.encode(DemoData.deletedBranches(now: now)),
+                     try encoder.encode(DemoData.images(for: "docker-images", now: now))]
+        let text = blobs.map { String(decoding: $0, as: UTF8.self) }.joined()
+        expect(!text.contains(Paths.home) && !text.contains(NSUserName()))  // nothing from this Mac
+        expect(scan.projects.allSatisfy { $0.path.hasPrefix(DemoData.home + "/") })
+        // Paths outside the real home: every delete path refuses them anyway.
+        expectThrows { try Cleaner.validateArtifact(DemoData.home + "/Code/orbit-api/target") }
+        // Every worktree state is represented, and the tidy list is not empty.
+        let verdicts = Set(scan.projects.flatMap(\.worktrees).map(\.verdict))
+        expect(verdicts == [.done, .review, .stale, .dirty, .locked, .active, .prunable])
+        expect(!Candidates.compute(scan, config: RTCConfig.demo, now: now).isEmpty)
+    }
+}
+
 do {  // UpdateSafetyTests
     test("translocatedAppNeverLinksTheCLI") {
         let saved = Optimizations.rtcPath

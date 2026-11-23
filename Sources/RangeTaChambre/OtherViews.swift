@@ -173,6 +173,10 @@ struct ImageRemovalSheet: View {
         .frame(width: 640, height: 520)
         .task {
             let id = entry.id
+            if AppModel.isDemo {
+                items = DemoData.images(for: id)
+                return
+            }
             let result = await Task.detached(priority: .userInitiated) { Caches.imagesToRemove(id) }.value
             if let result { items = result } else { failed = true }
         }

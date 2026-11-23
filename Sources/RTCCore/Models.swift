@@ -164,8 +164,10 @@ public struct RTCConfig: Codable, Equatable {
     public var autoTidyWorktrees: Bool
     public var autoTidyDocker: Bool
 
-    public init() {
-        roots = RTCConfig.defaultRoots()
+    public init() { self.init(defaultsOnly: false) }
+
+    init(defaultsOnly: Bool) {
+        roots = defaultsOnly ? [] : RTCConfig.defaultRoots()
         staleDays = 30
         minFreeDiskGB = 20
         maxLoadPerCore = 1.5
@@ -195,6 +197,14 @@ public struct RTCConfig: Codable, Equatable {
     }
 
     public static var url: URL { URL(fileURLWithPath: Paths.configDir + "/config.json") }
+
+    /// Defaults with fictional roots, for demo mode (nothing read from disk).
+    public static var demo: RTCConfig {
+        var c = RTCConfig(defaultsOnly: true)
+        c.roots = ["~/Code"]
+        c.minFreeDiskGB = 80
+        return c
+    }
 
     public static func defaultRoots() -> [String] {
         let names = ["Projects", "Developer", "dev", "Dev", "code", "Code", "src", "work", "Work",

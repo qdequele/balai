@@ -50,11 +50,15 @@ struct Notice: Identifiable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    /// `--demo` or `RTC_DEMO=1`: a fictional machine for screenshots. Nothing is read from or
+    /// written to the real disk, Docker or the network, and every action is refused.
+    static let isDemo = CommandLine.arguments.contains("--demo") || ProcessInfo.processInfo.environment["RTC_DEMO"] == "1"
+
     @Published var section: SidebarItem? = .overview
-    @Published var config = RTCConfig.load() {
+    @Published var config = AppModel.isDemo ? RTCConfig.demo : RTCConfig.load() {
         didSet {
             guard config != oldValue else { return }
-            config.save()
+            if !AppModel.isDemo { config.save() }
             recompute()
         }
     }
@@ -88,9 +92,17 @@ final class AppModel: ObservableObject {
         if let bundled = Bundle.main.url(forAuxiliaryExecutable: "rtc")?.path {
             Optimizations.rtcPath = bundled
         }
-        scan = ScanStore.load()
+        if AppModel.isDemo {
+            scan = DemoData.scan()
+            stats = DemoData.stats()
+            caches = DemoData.caches(); cachesLoaded = true
+            tips = DemoData.tips()
+            backupExcluded = []
+        } else {
+            scan = ScanStore.load()
+            stats = SystemStats.snapshot(config: config, includeProcesses: false)
+        }
         recompute(selectSafe: true)
-        stats = SystemStats.snapshot(config: config, includeProcesses: false)
         refreshJournal()
         refreshBackupState()
         // Debug: `--section tidy|projects|caches|agents|tips` opens on that screen.
@@ -102,7 +114,15 @@ final class AppModel: ObservableObject {
 
     // MARK: Time Machine, whole projects
 
+    /// In demo mode, refuses an action with a notice and returns true.
+    func refusedInDemo(_ what: String = "This action") -> Bool {
+        guard AppModel.isDemo else { return false }
+        notice = Notice(title: "Demo mode: \(what) is disabled", details: ["Nothing on this Mac is changed or read in demo mode."])
+        return true
+    }
+
     func refreshBackupState() {
+        guard !AppModel.isDemo else { return }
         let paths = (scan?.projects ?? []).filter { $0.backup != nil }.map(\.path)
         backupExcluded = Set(paths.filter(Backup.isExcluded))
     }
@@ -115,7 +135,7 @@ final class AppModel: ObservableObject {
     }
 
     func setBackup(_ projects: [Project], excluded: Bool, force: Bool = false) {
-        guard !projects.isEmpty else { return }
+        guard !projects.isEmpty, !refusedInDemo("changing Time Machine exclusions") else { return }
         projects.forEach { busy.insert("backup:\($0.path)") }
         Task {
             let results: [(String, String, Bool)] = await background {
@@ -140,6 +160,11 @@ final class AppModel: ObservableObject {
     }
 
     func refreshJournal() {
+        if AppModel.isDemo {
+            deletedBranches = DemoData.deletedBranches()
+            lastAutoRun = DemoData.lastAutoRun()
+            return
+        }
         deletedBranches = Array(Journal.restorableBranches().prefix(100))
         lastAutoRun = Journal.runs().first
     }
@@ -148,7 +173,7 @@ final class AppModel: ObservableObject {
 
     /// Checks every 15 minutes whether a run is due; does nothing while the mode is off.
     func startAutoTidyLoop() {
-        guard autoTidyLoop == nil else { return }
+        guard autoTidyLoop == nil, !AppModel.isDemo else { return }
         autoTidyLoop = Task { [weak self] in
             while !Task.isCancelled {
                 if let self, self.config.autoTidy, !self.autoTidyRunning, !self.isScanning {
@@ -168,6 +193,7 @@ final class AppModel: ObservableObject {
     }
 
     func runAutoTidy() async {
+        guard !refusedInDemo("automatic tidying") else { return }
         autoTidyRunning = true
         let config = self.config
         let (scan, report) = await background { () -> (ScanResult, AutoTidy.Report) in
@@ -204,6 +230,7 @@ final class AppModel: ObservableObject {
     }
 
     func restore(_ entry: JournalEntry) {
+        guard !refusedInDemo("restoring a branch") else { return }
         busy.insert("restore:\(entry.id)")
         Task {
             let outcome = await background { Journal.restore(entry) }
@@ -230,13 +257,14 @@ final class AppModel: ObservableObject {
     }
 
     func startIfNeeded() {
+        guard !AppModel.isDemo else { return }
         if scan == nil || Date().timeIntervalSince(scan!.date) > 3600 { rescan() }
         Task { await refreshTips() }
         startAutoTidyLoop()
     }
 
     func rescan() {
-        guard !isScanning else { return }
+        guard !isScanning, !refusedInDemo("scanning") else { return }
         isScanning = true
         progress = "Starting…"
         let config = self.config
@@ -255,6 +283,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshCaches() {
+        guard !AppModel.isDemo else { caches = DemoData.caches(); cachesLoaded = true; return }
         guard !cachesLoading else { return }
         cachesLoading = true
         Task {
@@ -267,6 +296,7 @@ final class AppModel: ObservableObject {
     /// Cheap disk and memory refresh after a clean. Keeps the agent and process lists
     /// of the last full snapshot instead of blanking them until the next poll.
     func refreshQuickStats() {
+        guard !AppModel.isDemo else { return }
         var s = SystemStats.snapshot(config: config, includeProcesses: false)
         s.agents = stats.agents
         s.topProcesses = stats.topProcesses
@@ -277,11 +307,13 @@ final class AppModel: ObservableObject {
     }
 
     func refreshStats() async {
+        guard !AppModel.isDemo else { stats = DemoData.stats(); return }
         let config = self.config
         stats = await background { SystemStats.snapshot(config: config) }
     }
 
     func refreshTips() async {
+        guard !AppModel.isDemo else { tips = DemoData.tips(); return }
         let scan = self.scan
         tips = await background { Optimizations.all(scan: scan) }
     }
@@ -312,7 +344,7 @@ final class AppModel: ObservableObject {
     }
 
     func clean(_ items: [Candidate]) {
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty, !refusedInDemo("cleaning") else { return }
         busy.formUnion(items.map(\.id))
         Task {
             var freed: Int64 = 0
@@ -357,6 +389,7 @@ final class AppModel: ObservableObject {
 
     /// Second step of image removal: exactly the images the user reviewed.
     func removeImages(_ cache: CacheEntry, items: [Caches.ImageRemoval]) {
+        guard !refusedInDemo("removing images") else { return }
         busy.insert("cache:\(cache.id)")
         Task {
             let outcome = await background { Caches.removeImages(items, entryID: cache.id) }
@@ -371,6 +404,7 @@ final class AppModel: ObservableObject {
     }
 
     func clean(_ cache: CacheEntry) {
+        guard !refusedInDemo("cleaning caches") else { return }
         busy.insert("cache:\(cache.id)")
         Task {
             let outcome = await background { Caches.clean(cache) }
@@ -385,6 +419,7 @@ final class AppModel: ObservableObject {
     }
 
     func apply(_ tip: Optimization, remove: Bool = false) {
+        guard !refusedInDemo("changing settings") else { return }
         busy.insert("tip:\(tip.id)")
         let scan = self.scan
         let id = remove ? "\(tip.id):remove" : tip.id
