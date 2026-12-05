@@ -59,6 +59,15 @@ public final class MCPServer {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Everything cleaned so far, by the app, the CLI and this server together.
+    static func tidied() -> [String: Any] {
+        let tally = Tally.load()
+        var d: [String: Any] = ["total": formatBytes(tally.totalBytes), "total_bytes": tally.totalBytes, "cleanups": tally.cleanups]
+        if let step = Milestones.reached(tally.totalBytes) { d["step_reached"] = Milestones.label(step) }
+        if let next = Milestones.next(tally.totalBytes) { d["next_step"] = Milestones.label(next) }
+        return d
+    }
+
     static func describe(_ c: Candidate) -> [String: Any] {
         var d: [String: Any] = [
             "id": c.id, "kind": c.kind.rawValue, "confidence": c.confidence.rawValue, "project": c.projectName,
@@ -81,6 +90,7 @@ public final class MCPServer {
                 "memory": ["used": formatBytes(s.memUsed), "total": formatBytes(s.memTotal),
                            "pressure": s.memoryPressure, "swap_used": formatBytes(s.swapUsed)],
                 "cpu": ["load_1m": s.load1, "load_5m": s.load5, "cores": s.cores],
+                "tidied": MCPServer.tidied(),
                 "limits": ["min_free_disk_gb": config.minFreeDiskGB, "max_load_per_core": config.maxLoadPerCore,
                            "max_agent_sessions": config.maxAgentSessions],
                 "agent_sessions": s.agents.map { a -> [String: Any] in
@@ -192,7 +202,9 @@ public final class MCPServer {
                 }
             }
             if !dryRun, scan != nil { _ = Scanner().scan() }
-            return MCPServer.json(["dry_run": dryRun, "freed": formatBytes(freed), "results": results])
+            var answer: [String: Any] = ["dry_run": dryRun, "freed": formatBytes(freed), "results": results]
+            if !dryRun { answer["tidied"] = MCPServer.tidied() }
+            return MCPServer.json(answer)
         case "optimization_tips":
             return MCPServer.json(Optimizations.all(scan: ScanStore.load()).map { o -> [String: Any] in
                 ["id": o.id, "title": o.title, "state": o.state.rawValue, "summary": o.summary, "detail": o.detail, "note": o.note]

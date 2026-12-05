@@ -104,6 +104,7 @@ public enum AutoTidy {
             for step in dockerSteps {
                 let r = Shell.run(step[0], Array(step.dropFirst()), timeout: 600)
                 let freed = r.ok ? reclaimed(r.stdout) : 0
+                Tally.add(freed)
                 let message = r.ok ? "ok" : r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
                 report.docker.append((step.joined(separator: " "), r.ok, freed, message))
                 Journal.append(JournalEntry(id: UUID().uuidString, date: Date(), kind: .docker, repo: "", branch: nil, tip: nil,

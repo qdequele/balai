@@ -19,6 +19,8 @@ func test(_ name: String, _ body: () throws -> Void) {
 
 // Never write to the user's real action journal.
 Journal.path = Paths.cacheDir + "/test-journal-\(UUID().uuidString).jsonl"
+// Nor to the real count of what was tidied.
+Tally.path = Paths.cacheDir + "/test-tally-\(UUID().uuidString).json"
 
 let now = Date(timeIntervalSince1970: 1_800_000_000)
 func daysAgo(_ n: Double) -> Date { now.addingTimeInterval(-n * 86400) }
@@ -728,6 +730,83 @@ do {  // TimeMachineTests
     }
 }
 
+do {  // TallyTests
+    test("stepsGoFromOneGigabyteToOneExabyte") {
+        expect(Milestones.steps.map(Milestones.label)
+            == ["1 GB", "10 GB", "100 GB", "1 TB", "10 TB", "100 TB", "1 PB", "10 PB", "100 PB", "1 EB"])
+        expect(Milestones.steps.first == 1_000_000_000 && Milestones.steps.last == 1_000_000_000_000_000_000)
+        expect(Milestones.reached(999_999_999) == nil && Milestones.next(0) == 1_000_000_000)
+        expect(Milestones.reached(1_000_000_000) == 1_000_000_000 && Milestones.next(1_000_000_000) == 10_000_000_000)
+        expect(Milestones.next(.max) == nil && Milestones.progress(.max) == 1)
+        expect(Milestones.progress(2_500_000_000) == 0.25)
+        // Several steps in one cleanup: the highest is announced.
+        expect(Milestones.crossed(from: 500_000_000, to: 12_000_000_000) == 10_000_000_000)
+        expect(Milestones.crossed(from: 1_000_000_000, to: 9_000_000_000) == nil)
+        expect(Milestones.celebration(from: 0, to: 1_500_000_000)?.contains("1 GB") == true)
+        expect(Milestones.celebration(from: 2, to: 3) == nil)
+    }
+
+    test("tallyAddsUpAndSurvivesReloads") {
+        let saved = (Tally.path, Journal.path)
+        defer { try? FileManager.default.removeItem(atPath: Tally.path); (Tally.path, Journal.path) = saved }
+        Tally.path = Paths.cacheDir + "/test-tally-\(UUID().uuidString).json"
+        Journal.path = Paths.cacheDir + "/test-journal-\(UUID().uuidString).jsonl"
+        defer { try? FileManager.default.removeItem(atPath: Journal.path) }
+        expect(Tally.load().totalBytes == 0)
+        expect(Tally.add(0) == (0, 0) && !FileManager.default.fileExists(atPath: Tally.path))
+        expect(Tally.add(600_000_000) == (0, 600_000_000))
+        expect(Tally.add(700_000_000) == (600_000_000, 1_300_000_000))
+        expect(Tally.add(-5).after == 1_300_000_000)
+        let tally = Tally.load()
+        expect(tally.totalBytes == 1_300_000_000 && tally.cleanups == 2)
+        // A longer file followed by a shorter one must still decode (written in place, then cut).
+        expect(Tally.add(.max).after == .max && Tally.load().totalBytes == .max)
+        // Concurrent cleanups lose nothing.
+        try? FileManager.default.removeItem(atPath: Tally.path)
+        DispatchQueue.concurrentPerform(iterations: 40) { _ in Tally.add(1_000) }
+        expect(Tally.load() == Tally(totalBytes: 40_000, cleanups: 40, since: Tally.load().since))
+    }
+
+    test("tallyStartsFromWhatTheJournalKnows") {
+        let saved = (Tally.path, Journal.path)
+        defer { try? FileManager.default.removeItem(atPath: Tally.path); (Tally.path, Journal.path) = saved }
+        Tally.path = Paths.cacheDir + "/test-tally-\(UUID().uuidString).json"
+        Journal.path = Paths.cacheDir + "/test-journal-\(UUID().uuidString).jsonl"
+        defer { try? FileManager.default.removeItem(atPath: Journal.path) }
+        func line(_ kind: JournalEntry.Kind, _ bytes: Int64?, _ note: String?) {
+            Journal.append(JournalEntry(id: UUID().uuidString, date: daysAgo(3), kind: kind, repo: "", branch: nil, tip: nil,
+                                        worktreePath: nil, result: "ok", bytes: bytes, note: note))
+        }
+        line(.run, 4_000, "2 folders, docker prune")      // counted: the summary of an automatic run
+        line(.folder, 3_000, nil)                          // part of that run
+        line(.docker, 1_000, "docker image prune -f")      // part of that run
+        line(.docker, 500, "docker-images: postgres:17")   // counted: a confirmed image removal
+        line(.branch, nil, nil)
+        let start = Tally.load()
+        expect(start.totalBytes == 4_500 && start.cleanups == 2 && start.since == daysAgo(3))
+        expect(Tally.add(100) == (4_500, 4_600))
+        expect(Tally.load().since == daysAgo(3))
+    }
+
+    test("cleaningAFolderIsCounted") {
+        let fm = FileManager.default
+        let root = Paths.cacheDir + "/tally-test-\(UUID().uuidString)"
+        defer { try? fm.removeItem(atPath: root) }
+        let folder = root + "/project/node_modules"
+        try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let before = Tally.load()
+        let c = Candidate(id: "artifact:\(folder)", kind: .artifact, confidence: .safe, title: "node_modules", detail: "",
+                          projectName: "project", repoPath: root + "/project", path: folder, branch: nil, sizeBytes: 12_345)
+        expect(Cleaner.clean(c).ok)
+        expect(Tally.load().totalBytes == before.totalBytes + 12_345 && Tally.load().cleanups == before.cleanups + 1)
+        expect(Cleaner.foreignOwnerHint(root) == nil)
+        expect(Cleaner.foreignOwnerHint("/usr/bin/true")?.contains("belongs to root") == true)
+        // A refused deletion frees nothing and counts nothing.
+        expect(!Cleaner.clean(c).ok && Tally.load().totalBytes == before.totalBytes + 12_345)
+    }
+}
+
 try? FileManager.default.removeItem(atPath: Journal.path)
+try? FileManager.default.removeItem(atPath: Tally.path)
 print("\n\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

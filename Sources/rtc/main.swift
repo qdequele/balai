@@ -25,7 +25,8 @@ let usage = """
       rtc caches                    Machine-wide caches (package managers, Docker, agents...)
       rtc caches clean <id> [--yes] Clean one cache; Docker images ask twice, after listing them
                                     (or --yes --yes-really)
-      rtc status [--json]           Disk, memory, load, running coding agents, limits
+      rtc status [--json]           Disk, memory, load, running coding agents, limits, and how
+                                    much was tidied so far
       rtc tips [apply <id>]         Optimizations for machines running coding agents
       rtc mcp                       Run the MCP server on stdio
       rtc config                    Show the configuration file
@@ -44,6 +45,13 @@ func pad(_ text: String, _ width: Int) -> String {
 func size(_ bytes: Int64) -> String {
     let s = formatBytes(bytes)
     return String(repeating: " ", count: max(0, 9 - s.count)) + s
+}
+/// The running total, read before a cleanup so a step passed during it can be announced.
+let tidiedBefore = Tally.load().totalBytes
+func announceStep() {
+    let total = Tally.load().totalBytes
+    if let line = Milestones.celebration(from: tidiedBefore, to: total) { print(style(line, "1;32")) }
+    if total > tidiedBefore { print(style("\(formatBytes(total)) tidied so far.", "2")) }
 }
 func stderr(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
 
@@ -143,6 +151,7 @@ case "clean":
         print("  \(outcome.ok ? style("ok", "32") : style("skipped", "31"))  \(c.title): \(outcome.message)")
     }
     print(style("\nFreed \(formatBytes(freed)).", "1"))
+    announceStep()
 
 case "auto":
     let config = RTCConfig.load()
@@ -175,6 +184,7 @@ case "auto":
     }
     let total = report.planned.reduce(Int64(0)) { $0 + $1.sizeBytes }
     print(dryRun ? "\nWould free about \(formatBytes(total)) (plus Docker)." : "\nFreed \(formatBytes(report.freedBytes)). Undo branches with `rtc undo`.")
+    if !dryRun { announceStep() }
 
 case "undo":
     let restorable = Journal.restorableBranches()
@@ -283,12 +293,14 @@ case "caches":
             }
             let outcome = Caches.removeImages(items, entryID: id)
             print("  \(outcome.ok ? style("ok", "32") : style("partly", "31"))  \(outcome.message), \(formatBytes(outcome.freedBytes)) freed")
+            announceStep()
             break
         }
         print("\(entry.name): \(entry.detail)")
         if !flag("--yes"), !ask("Clean it (\(entry.commandLine ?? "empties the folder"))?") { print("Nothing was touched."); break }
         let outcome = Caches.clean(entry)
         print("  \(outcome.ok ? style("ok", "32") : style("failed", "31"))  \(outcome.message), \(formatBytes(outcome.freedBytes)) freed")
+        announceStep()
         break
     }
     let caches = Caches.scan()
@@ -310,6 +322,11 @@ case "status":
     if !s.agents.isEmpty { print(style("\nCoding agents", "1")) }
     for a in s.agents {
         print("  \(pad(a.agent, 12)) \(size(a.rssBytes))  \(String(format: "%5.1f%% CPU", a.cpu))  \(a.processCount) procs  \(a.cwd.map(Paths.tilde) ?? "")\(a.launcher.map { "  (via \($0))" } ?? "")")
+    }
+    let tally = Tally.load()
+    if tally.totalBytes > 0 {
+        print("\nTidied   \(formatBytes(tally.totalBytes)) so far"
+              + (Milestones.next(tally.totalBytes).map { ", next step \(Milestones.label($0))" } ?? ""))
     }
     for w in s.warnings { print(style("! \(w)", "33")) }
     if s.ok { print(style("\nAll within limits.", "32")) }

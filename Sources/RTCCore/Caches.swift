@@ -295,10 +295,10 @@ public enum Caches {
         entry.date = Date(); entry.bytes = freed
         entry.result = failed == 0 ? "ok" : "failed: kept \(failed)"
         Journal.append(entry)
-        return CleanOutcome(
+        return Tally.counting(CleanOutcome(
             id: entryID, ok: failed == 0, freedBytes: freed,
             message: failed == 0 ? "removed \(removed.count) image\(removed.count == 1 ? "" : "s")"
-                : "removed \(removed.count), kept \(failed): " + r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+                : "removed \(removed.count), kept \(failed): " + r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)))
     }
 
     static func oldBuildsEntry() -> CacheEntry? {
@@ -340,8 +340,12 @@ public enum Caches {
             guard let items = imagesToRemove(entry.id) else {
                 return CleanOutcome(id: entry.id, ok: false, freedBytes: 0, message: "docker could not be queried; nothing removed")
             }
-            return removeImages(items, entryID: entry.id)
+            return removeImages(items, entryID: entry.id)  // counts what it frees itself
         }
+        return Tally.counting(runOrEmpty(entry))
+    }
+
+    private static func runOrEmpty(_ entry: CacheEntry) -> CleanOutcome {
         // Only ever act on a definition we ship, never on caller-provided paths.
         let known = definitions().first { $0.id == entry.id }
         if let command = entry.command, Shell.which(command[0]) != nil,

@@ -32,6 +32,7 @@ tool and an MCP server, so coding agents can check the machine and clean up afte
   exclusions for build folders and for projects that can be cloned again.
 - **Can keep things tidy on its own**, opt-in and limited to what is obvious.
 - **Remembers what it deleted**: every branch deletion is journaled and can be undone.
+- **Keeps count**: how much it has tidied so far, with steps to reach: 1 GB, 10 GB, 100 GB, 1 TB...
 
 ## Install
 
@@ -64,7 +65,7 @@ scripts/bundle.sh --dmg        # or: also builds build/Range-ta-chambre-<version
 
 Open it and it scans `~/Projects`, `~/Developer`, `~/Code` and similar folders (change them in Settings). Then:
 
-- **Overview**: disk, memory, CPU, agents, and what your projects weigh.
+- **Overview**: disk, memory, CPU, agents, how much was tidied so far, and what your projects weigh.
 - **À ranger** ("to tidy"): what can go, in three groups: *Safe to clean*, *Worth a look*, and the opt-in
   *Dependencies and build folders*. Only build folders of idle projects are preselected; you tick the rest.
 - **Projects**: every project with its folders, worktrees and branches, one by one.
@@ -77,7 +78,7 @@ Nothing is deleted without a confirmation that says exactly what will go.
 The CLI ships inside the app (Tips > "Install the `rtc` command" links it into `~/.local/bin`).
 
 ```sh
-rtc status                 # disk, memory, load, agent sessions, warnings
+rtc status                 # disk, memory, load, agent sessions, warnings, total tidied so far
 rtc todo                   # what can be tidied, with ids (from the last scan)
 rtc clean                  # rescans, shows the safe items, asks, then cleans
 rtc clean --all --deps     # also items to review and other build folders
