@@ -4,6 +4,8 @@ All notable changes to Range ta chambre. Versions follow the `v*` release tags.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
 ### Added
 - "Tidied so far": a running total of everything cleaned by the app, `rtc` and the MCP server, with steps at 1 GB,
   10 GB, 100 GB, 1 TB and so on up to 1 EB. Shown on the Overview, in the menu bar item and in `rtc status`; passing
