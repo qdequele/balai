@@ -2,7 +2,8 @@
 # Builds build/Range-ta-chambre-<version>.dmg from build/Range ta chambre.app, with hdiutil only.
 # The image holds the app and an Applications link for drag-to-install. No window layout:
 # arranging icons needs Finder automation, which does not work headlessly on CI.
-# Usage: scripts/make-dmg.sh   (after scripts/bundle.sh; RTC_VERSION overrides the version in the name)
+# Usage: scripts/make-dmg.sh   (after scripts/bundle.sh; RTC_VERSION overrides the version in the name,
+#        RTC_SIGN_IDENTITY signs the image with that identity instead of ad hoc, as in scripts/bundle.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,7 +27,12 @@ ln -s /Applications "$STAGE/Applications"
 rm -f "$OUT"
 hdiutil create -quiet -volname "Range ta chambre" -srcfolder "$STAGE" -fs HFS+ \
     -format UDZO -imagekey zlib-level=9 -ov "$OUT"
-codesign --force --sign - "$OUT"
+IDENTITY="${RTC_SIGN_IDENTITY:--}"
+if [[ "$IDENTITY" == "-" ]]; then
+    codesign --force --sign - "$OUT"
+else
+    codesign --force --sign "$IDENTITY" --timestamp "$OUT"
+fi
 
 # Check what was built: image checksum, contents and the app's signature, mounted read-only.
 hdiutil verify -quiet "$OUT"

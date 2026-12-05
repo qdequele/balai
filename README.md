@@ -40,22 +40,19 @@ tool and an MCP server, so coding agents can check the machine and clean up afte
 open it and drag *Range ta chambre* onto *Applications* (the app updates itself only from `/Applications`).
 macOS 14 or later, Apple silicon or Intel.
 
-The disk image and the app are ad-hoc signed, not notarized, so Gatekeeper blocks the first launch. Either
-right-click the app in Applications, choose Open and confirm, or remove the quarantine flag from the copied app:
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Range ta chambre.app"
-```
-
-After that the app updates itself (Sparkle, with signed updates). Notarizing the app would remove this step; it needs
-an Apple Developer ID, which the project does not have yet. The same app also comes zipped
+The app and the disk image are signed with a Developer ID and notarized by Apple, so they open like any other app,
+and the app then updates itself (Sparkle, with signed updates). The same app also comes zipped
 (`Range-ta-chambre-macos-universal.zip`), and `rtc-macos-universal.tar.gz` is the CLI alone.
+
+Versions up to 0.3.0 were only ad-hoc signed: Gatekeeper blocks their first launch until you right-click the app and
+choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Range ta chambre.app"`. They update to the signed
+versions on their own.
 
 **Build from source** with Xcode or just the Command Line Tools:
 
 ```sh
 git clone https://github.com/qdequele/range-ta-chambre.git && cd range-ta-chambre
-scripts/bundle.sh --install    # builds, signs ad hoc and copies the app to /Applications
+scripts/bundle.sh --install    # builds, signs ad hoc and copies the app to /Applications (no certificate needed)
 scripts/bundle.sh --dmg        # or: also builds build/Range-ta-chambre-<version>.dmg
 ```
 

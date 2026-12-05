@@ -11,6 +11,10 @@
 #   RTC_SPARKLE_PUBLIC_KEY  Sparkle EdDSA public key (default: contents of sparkle-public-key.txt).
 #                Without one the app is built with its updater disabled.
 #   RTC_NO_UPDATES=1  build with the updater disabled even when a key exists (local testing)
+#   RTC_SIGN_IDENTITY  code signing identity, e.g. "Developer ID Application: Jane Doe (TEAMID)" or its
+#                SHA-1 from `security find-identity -v -p codesigning`. Default "-": ad-hoc signature.
+#                With an identity, everything gets the hardened runtime and a secure timestamp,
+#                which notarization requires (scripts/notarize.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -89,16 +93,26 @@ ${PUBLIC_KEY:+    <key>SUPublicEDKey</key><string>${PUBLIC_KEY}</string>}
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Ad-hoc signatures, inside out: Sparkle's helpers, the framework, the CLI, then the app.
+# Signatures, inside out: Sparkle's helpers, the framework, the CLI, then the app.
+IDENTITY="${RTC_SIGN_IDENTITY:--}"
+SIGN=(codesign --force --sign "$IDENTITY")
+# The hardened runtime only lets a process load code signed by the same team. An ad-hoc signature has
+# no team, so with one the app itself must stay without it or it could not load Sparkle.
+RUNTIME=()
+if [[ "$IDENTITY" != "-" ]]; then
+    SIGN+=(--timestamp)
+    RUNTIME=(-o runtime)
+fi
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
-codesign --force --sign - -o runtime "$SPARKLE/XPCServices/Installer.xpc"
-codesign --force --sign - -o runtime --preserve-metadata=entitlements "$SPARKLE/XPCServices/Downloader.xpc"
-codesign --force --sign - -o runtime "$SPARKLE/Autoupdate"
-codesign --force --sign - -o runtime "$SPARKLE/Updater.app"
-codesign --force --sign - "$APP/Contents/Frameworks/Sparkle.framework"
-codesign --force --sign - "$APP/Contents/MacOS/rtc"
-codesign --force --sign - "$APP"
-echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]}, updates $([[ -n "$PUBLIC_KEY" ]] && echo on || echo "off: no Sparkle public key"))"
+"${SIGN[@]}" -o runtime "$SPARKLE/XPCServices/Installer.xpc"
+"${SIGN[@]}" -o runtime --preserve-metadata=entitlements "$SPARKLE/XPCServices/Downloader.xpc"
+"${SIGN[@]}" -o runtime "$SPARKLE/Autoupdate"
+"${SIGN[@]}" -o runtime "$SPARKLE/Updater.app"
+"${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} "$APP/Contents/Frameworks/Sparkle.framework"
+"${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} --identifier app.rangetachambre.rtc "$APP/Contents/MacOS/rtc"
+"${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} "$APP"
+codesign --verify --deep --strict "$APP"
+echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]}, $([[ "$IDENTITY" == "-" ]] && echo "ad-hoc signature" || echo "signed by $IDENTITY"), updates $([[ -n "$PUBLIC_KEY" ]] && echo on || echo "off: no Sparkle public key"))"
 
 for arg in "$@"; do
     case "$arg" in

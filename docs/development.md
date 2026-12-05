@@ -8,7 +8,8 @@
 | `Sources/RangeTaChambre` | The SwiftUI app. |
 | `Sources/rtc` | The `rtc` command line tool (includes `rtc mcp`). |
 | `Sources/rtc-tests` | Self-checks (an executable, see below). |
-| `scripts/bundle.sh` | Builds and ad-hoc signs `build/Range ta chambre.app`. |
+| `scripts/bundle.sh` | Builds and signs `build/Range ta chambre.app` (ad hoc, or with `RTC_SIGN_IDENTITY`). |
+| `scripts/notarize.sh` | Has Apple notarize an app or disk image and staples the ticket. |
 | `scripts/make-dmg.sh` | Disk image (app + Applications link) with `hdiutil`, verified mounted read-only. |
 | `scripts/make-icon.swift`, `scripts/make-appcast.sh` | App icon, Sparkle appcast for releases. |
 | `scripts/changelog.sh` | Next version from the "Unreleased" entries, stamping a release, release notes. |
@@ -33,6 +34,7 @@ scripts/bundle.sh --dmg        # same, plus build/Range-ta-chambre-<version>.dmg
 | `RTC_VERSION`, `RTC_BUILD` | `CFBundleShortVersionString` and `CFBundleVersion` (CI passes the tag and the run number). |
 | `RTC_SPARKLE_PUBLIC_KEY` | Sparkle public key; defaults to `sparkle-public-key.txt`. Without one the updater is off. |
 | `RTC_NO_UPDATES=1` | Updater off even when a key exists (local testing). |
+| `RTC_SIGN_IDENTITY` | Code signing identity (name or SHA-1 from `security find-identity -v -p codesigning`). Default: ad hoc. Also read by `scripts/make-dmg.sh`. |
 
 The self-checks create throwaway git repositories and folders under `~/Library/Caches/range-ta-chambre/` and use a
 temporary journal; they never touch your projects. They need `git`, and use `-c user.name/-c user.email` for commits,
@@ -48,8 +50,9 @@ The project builds without Xcode, which imposes a few constraints:
 - **No macros.** The SDK's macro plugins ship with Xcode only, and a bare `@State` is a macro there. The app uses
   `typealias LocalState = SwiftUI.State` and `@LocalState` everywhere. Do not use `@State`, `@Observable`, `#Preview`
   or other macros. `@Published`, `@StateObject`, `@EnvironmentObject`, `@AppStorage` and `@Environment` work.
-- **Ad-hoc signature.** The bundle is signed with `codesign --sign -`, so a downloaded copy is quarantined (see the
-  README) and macOS may ask for confirmation on first launch.
+- **Ad-hoc signature by default.** Without `RTC_SIGN_IDENTITY` the bundle is signed with `codesign --sign -`, which
+  needs no certificate and is fine on the Mac that built it. Releases are signed with a Developer ID and notarized
+  (see below).
 
 CI builds on GitHub's `macos-26` image (full Xcode), so code must also compile with that SDK; guard newer APIs with
 `#available`.
@@ -73,8 +76,8 @@ RTC_NO_UPDATES=1 scripts/bundle.sh
 
 ## Releases and updates
 
-The app updates itself with [Sparkle 2](https://sparkle-project.org). Since the app is only ad-hoc signed, what proves
-an update is genuine is Sparkle's EdDSA signature: CI signs each release zip with a private key only the maintainer
+The app updates itself with [Sparkle 2](https://sparkle-project.org). What proves an update is genuine is Sparkle's
+EdDSA signature, whatever the code signature (which is how ad-hoc signed installs move to Developer ID builds): CI signs each release zip with a private key only the maintainer
 holds, and the app checks it against the public key built into it.
 
 ### One-time key setup
@@ -122,9 +125,48 @@ disk image has no arranged window: laying out icons needs Finder automation, whi
 If the private key is lost, no update that existing installs accept can be signed: make a new key pair, release with
 the new public key, and ask users to install that release by hand once. If it leaks, do the same immediately.
 
-### Developer ID signing (not implemented)
+### Developer ID signing and notarization
 
-Opening without the Gatekeeper step needs an Apple Developer ID Application certificate and notarization. It would take
-repository secrets for the certificate (`.p12` as base64 and its password), the signing identity, and notarization
-credentials (Apple ID, team ID and an app-specific password, or an App Store Connect API key), then
-`codesign --options runtime --timestamp`, `xcrun notarytool submit --wait` and `xcrun stapler staple` in the workflow.
+Release builds are signed with a "Developer ID Application" certificate and the hardened runtime, then the app and the
+disk image are notarized and stapled (`scripts/notarize.sh`), so Gatekeeper opens them without a warning. A release
+refuses to build without the five secrets below. Builds of `main` that release nothing are signed when the
+certificate is there but not notarized; pull requests never see the secrets and are signed ad hoc.
+
+| Secret | What |
+| --- | --- |
+| `DEVELOPER_ID_CERTIFICATE_P12` | The certificate and its private key, exported as `.p12`, in base64. |
+| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | The password chosen at export. |
+| `APPLE_API_KEY_P8` | An App Store Connect API key (the contents of the `.p8` file), used only to notarize. |
+| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | That key's ID and the issuer ID shown above the list of keys. |
+
+One-time setup, with a paid Apple Developer account (only the Account Holder can create this certificate):
+
+1. **Certificate.** In Keychain Access: Certificate Assistant > Request a Certificate From a Certificate Authority,
+   "Saved to disk". At <https://developer.apple.com/account/resources/certificates/add> choose "Developer ID
+   Application", upload the request, download the `.cer` and open it. With Xcode: Settings > Accounts > Manage
+   Certificates > + > Developer ID Application does the same.
+2. **Export.** In Keychain Access > My Certificates, right-click "Developer ID Application: ..." > Export, as `.p12`,
+   with a password.
+3. **API key.** At <https://appstoreconnect.apple.com/access/integrations/api>, create a key with the "Developer"
+   role and download the `.p8` (offered once).
+4. **Secrets.**
+
+   ```sh
+   base64 -i DeveloperID.p12 | gh secret set DEVELOPER_ID_CERTIFICATE_P12
+   gh secret set DEVELOPER_ID_CERTIFICATE_PASSWORD        # asks for the value
+   gh secret set APPLE_API_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+   gh secret set APPLE_API_KEY_ID
+   gh secret set APPLE_API_ISSUER_ID
+   ```
+
+   Then delete the `.p12` and move the `.p8` somewhere safe.
+
+The certificate is valid for five years; apps signed and notarized before it expires keep working. To do a signed,
+notarized build locally:
+
+```sh
+xcrun notarytool store-credentials rtc-notary --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer id>
+export RTC_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=rtc-notary
+scripts/bundle.sh && scripts/notarize.sh "build/Range ta chambre.app"
+scripts/make-dmg.sh && scripts/notarize.sh build/Range-ta-chambre-*.dmg
+```

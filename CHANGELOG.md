@@ -4,6 +4,10 @@ All notable changes to Range ta chambre. Versions follow the `v*` release tags.
 
 ## [Unreleased]
 
+### Changed
+- The app and the disk image are signed with a Developer ID and notarized by Apple: they open without the Gatekeeper
+  detour (right-click > Open, or `xattr`). Installed versions update to the signed one on their own.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
