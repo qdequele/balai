@@ -10,15 +10,15 @@ SHORT="$1" BUILD="$2" URL="$3" SIGNATURE="$4" OUT="$5"
 [[ "$SIGNATURE" == *'sparkle:edSignature="'*'"'* && "$SIGNATURE" == *'length="'*'"'* ]] || {
     echo "unexpected sign_update output: $SIGNATURE" >&2; exit 1; }
 
-RELEASE_PAGE="https://github.com/qdequele/range-ta-chambre/releases/tag/v${SHORT}"
+RELEASE_PAGE="https://github.com/qdequele/balai/releases/tag/v${SHORT}"
 PUB_DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
 
 cat > "$OUT" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Range ta chambre</title>
-    <link>https://github.com/qdequele/range-ta-chambre</link>
+    <title>Balai</title>
+    <link>https://github.com/qdequele/balai</link>
     <item>
       <title>Version ${SHORT}</title>
       <pubDate>${PUB_DATE}</pubDate>

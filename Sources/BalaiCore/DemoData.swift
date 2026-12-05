@@ -1,6 +1,6 @@
 import Foundation
 
-/// A fictional machine for screenshots and demos (`--demo` / `RTC_DEMO=1` in the app).
+/// A fictional machine for screenshots and demos (`--demo` / `BALAI_DEMO=1` in the app).
 /// Every name and path is invented, under a home folder that does not exist (`/Users/demo`),
 /// so nothing from the real disk can show up and no action could reach a real file.
 public enum DemoData {
@@ -183,7 +183,7 @@ public enum DemoData {
     public static func tips() -> [Optimization] {
         [
             Optimization(id: "mcp-claude", title: "Give coding agents eyes on the machine",
-                         summary: "Register the range-ta-chambre MCP server in Claude Code (user scope).",
+                         summary: "Register the balai MCP server in Claude Code (user scope).",
                          detail: "Agents get `dev_env_status`, `list_projects`, `cleanup_candidates`, `list_caches` and a dry-run-first `clean` tool.",
                          state: .available, actionLabel: "Register in Claude Code"),
             Optimization(id: "cargo-shared-target", title: "One Cargo target directory for every worktree",
@@ -203,7 +203,7 @@ public enum DemoData {
                          detail: "After a PR is merged and its branch deleted, the next fetch drops the remote-tracking ref.",
                          state: .applied, actionLabel: "Apply"),
             Optimization(id: "auto-tidy-agent", title: "Keep it tidy while the app is closed",
-                         summary: "A LaunchAgent runs `rtc auto` every day at 11:00.",
+                         summary: "A LaunchAgent runs `balai auto` every day at 11:00.",
                          detail: "It does the same narrow, journaled clean as the app's automatic mode.",
                          state: .available, actionLabel: "Install", removeLabel: "Remove"),
         ]

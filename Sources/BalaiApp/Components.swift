@@ -1,4 +1,4 @@
-import RTCCore
+import BalaiCore
 import SwiftUI
 
 /// The macOS 27 SDK turns a bare `@State` into a macro whose compiler plugin only

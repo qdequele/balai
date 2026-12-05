@@ -187,7 +187,7 @@ public enum SystemStats {
         }.sorted { $0.rssBytes > $1.rssBytes }
     }
 
-    public static func snapshot(config: RTCConfig = .load(), includeProcesses: Bool = true) -> SystemSnapshot {
+    public static func snapshot(config: BalaiConfig = .load(), includeProcesses: Bool = true) -> SystemSnapshot {
         var s = SystemSnapshot()
         let home = URL(fileURLWithPath: Paths.home)
         if let v = try? home.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]) {

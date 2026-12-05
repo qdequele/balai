@@ -124,7 +124,7 @@ public enum Backup {
     }
 
     /// Fresh assessment of one project (used before changing its exclusion).
-    public static func assess(path: String, config: RTCConfig = .load()) -> Project? {
+    public static func assess(path: String, config: BalaiConfig = .load()) -> Project? {
         guard Paths.isRealDirectory(path + "/.git") else { return nil }
         let scanner = Scanner(config: config)
         scanner.persist = false

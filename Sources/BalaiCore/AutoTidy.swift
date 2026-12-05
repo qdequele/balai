@@ -1,6 +1,6 @@
 import Foundation
 
-/// Automatic tidying with a deliberately narrow idea of "obvious". The app, `rtc auto`
+/// Automatic tidying with a deliberately narrow idea of "obvious". The app, `balai auto`
 /// and the MCP server all use `plan`, so they always agree on what it would take.
 ///
 /// Taken automatically:
@@ -32,7 +32,7 @@ public enum AutoTidy {
     ]
 
     /// What an automatic run would clean in this scan. Pure: no disk or network access.
-    public static func plan(scan: ScanResult, config: RTCConfig, now: Date = Date()) -> [Candidate] {
+    public static func plan(scan: ScanResult, config: BalaiConfig, now: Date = Date()) -> [Candidate] {
         let idle = Double(minIdleDays) * 86400
         func idleLongEnough(_ date: Date?) -> Bool { date.map { now.timeIntervalSince($0) >= idle } ?? false }
 
@@ -77,7 +77,7 @@ public enum AutoTidy {
 
     /// Runs the plan. A dry run computes it and touches nothing. Every git action goes
     /// through `Cleaner` (journaled, undoable branches); folders and Docker are journaled too.
-    public static func run(scan: ScanResult, config: RTCConfig, dryRun: Bool, now: Date = Date()) -> Report {
+    public static func run(scan: ScanResult, config: BalaiConfig, dryRun: Bool, now: Date = Date()) -> Report {
         var report = Report()
         report.dryRun = dryRun
         report.planned = plan(scan: scan, config: config, now: now)
@@ -123,16 +123,16 @@ public enum AutoTidy {
 
     // MARK: Background schedule
 
-    public static let agentLabel = "app.rangetachambre.autotidy"
+    public static let agentLabel = "com.qdequele.balai.autotidy"
     public static var agentPath: String { "\(Paths.home)/Library/LaunchAgents/\(agentLabel).plist" }
 
-    /// A LaunchAgent running `rtc auto` every day at `hour`. `rtc auto` itself does nothing
+    /// A LaunchAgent running `balai auto` every day at `hour`. `balai auto` itself does nothing
     /// unless automatic tidying is switched on in the configuration.
-    public static func launchAgentPlist(rtcPath: String, hour: Int = 11) throws -> Data {
-        let log = "\(Paths.home)/Library/Logs/range-ta-chambre/auto.log"
+    public static func launchAgentPlist(cliPath: String, hour: Int = 11) throws -> Data {
+        let log = "\(Paths.home)/Library/Logs/balai/auto.log"
         let plist: [String: Any] = [
             "Label": agentLabel,
-            "ProgramArguments": [rtcPath, "auto"],
+            "ProgramArguments": [cliPath, "auto"],
             "StartCalendarInterval": ["Hour": hour, "Minute": 0],
             "RunAtLoad": false,
             "ProcessType": "Background",

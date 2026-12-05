@@ -101,8 +101,8 @@ public enum Shell {
 
 public enum Paths {
     public static let home = NSHomeDirectory()
-    public static var cacheDir: String { "\(home)/Library/Caches/range-ta-chambre" }
-    public static var configDir: String { "\(home)/.config/range-ta-chambre" }
+    public static var cacheDir: String { "\(home)/Library/Caches/balai" }
+    public static var configDir: String { "\(home)/.config/balai" }
 
     public static func expand(_ path: String) -> String {
         if path == "~" { return home }

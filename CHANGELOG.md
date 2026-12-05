@@ -1,8 +1,17 @@
 # Changelog
 
-All notable changes to Range ta chambre. Versions follow the `v*` release tags.
+All notable changes to Balai (called Range ta chambre until 0.3.0). Versions follow the `v*` release tags.
 
 ## [Unreleased]
+
+### Changed
+- **Range ta chambre is now Balai** (French for "broom"), and the `rtc` command is `balai`. An existing install is
+  carried over on first launch: configuration, journal and the "tidied so far" count move to `~/.config/balai` and
+  `~/Library/Logs/balai`, and the daily job from Tips is reinstalled under its new name. `rtc` links, scripts and MCP
+  registrations keep working through an alias inside the app; use `balai` from now on (Tips > "Install the `balai`
+  command"). The app updated in place keeps its old file name in Applications; rename it in Finder if you like.
+- The app and the disk image are signed with a Developer ID and notarized by Apple: they open without the Gatekeeper
+  detour (right-click > Open, or `xattr`). Installed versions update to the signed one on their own.
 
 ## [0.3.0] - 2026-12-05
 
@@ -52,5 +61,5 @@ First release.
 - `rtc` CLI and `rtc mcp` MCP server.
 - Universal build on GitHub Actions; auto-updates with Sparkle 2 and EdDSA-signed releases.
 
-[Unreleased]: https://github.com/qdequele/range-ta-chambre/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/qdequele/range-ta-chambre/releases/tag/v0.2.0
+[Unreleased]: https://github.com/qdequele/balai/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/qdequele/balai/releases/tag/v0.2.0

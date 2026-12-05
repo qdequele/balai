@@ -1,5 +1,5 @@
 import AppKit
-import RTCCore
+import BalaiCore
 import SwiftUI
 import UserNotifications
 
@@ -50,12 +50,12 @@ struct Notice: Identifiable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    /// `--demo` or `RTC_DEMO=1`: a fictional machine for screenshots. Nothing is read from or
+    /// `--demo` or `BALAI_DEMO=1`: a fictional machine for screenshots. Nothing is read from or
     /// written to the real disk, Docker or the network, and every action is refused.
-    static let isDemo = CommandLine.arguments.contains("--demo") || ProcessInfo.processInfo.environment["RTC_DEMO"] == "1"
+    static let isDemo = CommandLine.arguments.contains("--demo") || ProcessInfo.processInfo.environment["BALAI_DEMO"] == "1"
 
     @Published var section: SidebarItem? = .overview
-    @Published var config = AppModel.isDemo ? RTCConfig.demo : RTCConfig.load() {
+    @Published var config = AppModel.isDemo ? BalaiConfig.demo : AppModel.loadConfig() {
         didSet {
             guard config != oldValue else { return }
             if !AppModel.isDemo { config.save() }
@@ -85,14 +85,14 @@ final class AppModel: ObservableObject {
     /// Result of "Preview now" in Settings; nil until asked.
     @Published var autoTidyPreview: [Candidate]?
     private var autoTidyLoop: Task<Void, Never>?
-    /// Everything cleaned so far (app, `rtc` and MCP together), and its steps.
+    /// Everything cleaned so far (app, `balai` and MCP together), and its steps.
     @Published var tally = Tally()
     /// Selected row of the Projects table.
     @Published var selectedProject: Project.ID?
 
     init() {
-        if let bundled = Bundle.main.url(forAuxiliaryExecutable: "rtc")?.path {
-            Optimizations.rtcPath = bundled
+        if let bundled = Bundle.main.url(forAuxiliaryExecutable: "balai")?.path {
+            Optimizations.cliPath = bundled
         }
         if AppModel.isDemo {
             scan = DemoData.scan()
@@ -112,6 +112,25 @@ final class AppModel: ObservableObject {
         if let i = args.firstIndex(of: "--section"), i + 1 < args.count, let item = SidebarItem(rawValue: args[i + 1]) {
             section = item
         }
+    }
+
+    /// Carries over an install from when the app was "Range ta chambre": folders, the daily job,
+    /// and the preferences stored under the old bundle identifier.
+    static func migrateLegacy() {
+        if let bundled = Bundle.main.url(forAuxiliaryExecutable: "balai")?.path { Optimizations.cliPath = bundled }
+        Legacy.migrate()
+        let defaults = UserDefaults.standard
+        guard Bundle.main.bundleIdentifier != nil, !defaults.bool(forKey: "migratedFromRangeTaChambre") else { return }
+        for (key, value) in defaults.persistentDomain(forName: Legacy.bundleIdentifier) ?? [:] where defaults.object(forKey: key) == nil {
+            defaults.set(value, forKey: key)
+        }
+        defaults.set(true, forKey: "migratedFromRangeTaChambre")
+    }
+
+    /// The configuration is the first thing read, so the old install is carried over just before.
+    static func loadConfig() -> BalaiConfig {
+        migrateLegacy()
+        return BalaiConfig.load()
     }
 
     // MARK: Time Machine, whole projects
