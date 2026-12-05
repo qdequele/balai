@@ -1,13 +1,13 @@
-# Range ta chambre
+# Balai
 
-[![Build](https://github.com/qdequele/range-ta-chambre/actions/workflows/build.yml/badge.svg)](https://github.com/qdequele/range-ta-chambre/actions/workflows/build.yml)
-[![Latest release](https://img.shields.io/github/v/release/qdequele/range-ta-chambre)](https://github.com/qdequele/range-ta-chambre/releases/latest)
+[![Build](https://github.com/qdequele/balai/actions/workflows/build.yml/badge.svg)](https://github.com/qdequele/balai/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/qdequele/balai)](https://github.com/qdequele/balai/releases/latest)
 
 **A Mac app that tidies up after coding agents: finished git worktrees, merged branches, forgotten `node_modules` and
 `target` folders, bloated caches.**
 
-*Range ta chambre* is French for "tidy your room", what every parent says. The app finds what is finished on your
-development Mac, proves it is safe to remove, and asks before touching anything. It ships with an `rtc` command line
+*Balai* is French for "broom", and *un coup de balai* is a good sweep. The app finds what is finished on your
+development Mac, proves it is safe to remove, and asks before touching anything. It ships with a `balai` command line
 tool and an MCP server, so coding agents can check the machine and clean up after themselves.
 
 ![À ranger: what can be tidied, with merged worktrees, stale folders and a recently deleted branch](docs/screenshots/tidy.png)
@@ -36,24 +36,24 @@ tool and an MCP server, so coding agents can check the machine and clean up afte
 
 ## Install
 
-**Download** the `.dmg` from the [latest release](https://github.com/qdequele/range-ta-chambre/releases/latest),
-open it and drag *Range ta chambre* onto *Applications* (the app updates itself only from `/Applications`).
+**Download** the `.dmg` from the [latest release](https://github.com/qdequele/balai/releases/latest),
+open it and drag *Balai* onto *Applications* (the app updates itself only from `/Applications`).
 macOS 14 or later, Apple silicon or Intel.
 
 The app and the disk image are signed with a Developer ID and notarized by Apple, so they open like any other app,
 and the app then updates itself (Sparkle, with signed updates). The same app also comes zipped
-(`Range-ta-chambre-macos-universal.zip`), and `rtc-macos-universal.tar.gz` is the CLI alone.
+(`Balai-macos-universal.zip`), and `balai-macos-universal.tar.gz` is the CLI alone.
 
 Versions up to 0.3.0 were only ad-hoc signed: Gatekeeper blocks their first launch until you right-click the app and
-choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Range ta chambre.app"`. They update to the signed
+choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Balai.app"`. They update to the signed
 versions on their own.
 
 **Build from source** with Xcode or just the Command Line Tools:
 
 ```sh
-git clone https://github.com/qdequele/range-ta-chambre.git && cd range-ta-chambre
+git clone https://github.com/qdequele/balai.git && cd balai
 scripts/bundle.sh --install    # builds, signs ad hoc and copies the app to /Applications (no certificate needed)
-scripts/bundle.sh --dmg        # or: also builds build/Range-ta-chambre-<version>.dmg
+scripts/bundle.sh --dmg        # or: also builds build/Balai-<version>.dmg
 ```
 
 ## Quick start
@@ -70,30 +70,30 @@ Open it and it scans `~/Projects`, `~/Developer`, `~/Code` and similar folders (
 
 Nothing is deleted without a confirmation that says exactly what will go.
 
-### The `rtc` CLI
+### The `balai` CLI
 
-The CLI ships inside the app (Tips > "Install the `rtc` command" links it into `~/.local/bin`).
+The CLI ships inside the app (Tips > "Install the `balai` command" links it into `~/.local/bin`).
 
 ```sh
-rtc status                 # disk, memory, load, agent sessions, warnings, total tidied so far
-rtc todo                   # what can be tidied, with ids (from the last scan)
-rtc clean                  # rescans, shows the safe items, asks, then cleans
-rtc clean --all --deps     # also items to review and other build folders
-rtc undo --list            # the journal; rtc undo restores deleted branches
-rtc auto --dry-run         # what automatic tidying would take right now
-rtc backup                 # which projects could be cloned back from their remote
-rtc caches                 # machine-wide caches; rtc caches clean <id>
-rtc tips                   # suggested settings; rtc tips apply <id>
+balai status                 # disk, memory, load, agent sessions, warnings, total tidied so far
+balai todo                   # what can be tidied, with ids (from the last scan)
+balai clean                  # rescans, shows the safe items, asks, then cleans
+balai clean --all --deps     # also items to review and other build folders
+balai undo --list            # the journal; balai undo restores deleted branches
+balai auto --dry-run         # what automatic tidying would take right now
+balai backup                 # which projects could be cloned back from their remote
+balai caches                 # machine-wide caches; balai caches clean <id>
+balai tips                   # suggested settings; balai tips apply <id>
 ```
 
-`rtc help` lists every command and flag.
+`balai help` lists every command and flag.
 
 ### The MCP server
 
 Give coding agents the same view of the machine:
 
 ```sh
-claude mcp add --scope user range-ta-chambre -- "/Applications/Range ta chambre.app/Contents/MacOS/rtc" mcp
+claude mcp add --scope user balai -- "/Applications/Balai.app/Contents/MacOS/balai" mcp
 ```
 
 Tools: `dev_env_status`, `list_projects`, `cleanup_candidates`, `list_caches`, `clean` (dry run by default) and
@@ -108,7 +108,7 @@ The short version; the full rules are in [docs/safety.md](docs/safety.md).
   a process inside, or checked out anywhere is left alone. Worktrees are removed without `--force`, so git refuses if
   anything is uncommitted; branches are deleted with `-d`, and `-D` only with the merged-PR proof.
 - **Journal and undo.** Every worktree removal and branch deletion is written to
-  `~/Library/Logs/range-ta-chambre/actions.jsonl` before it happens, with the tip commit. `rtc undo` or "Recently
+  `~/Library/Logs/balai/actions.jsonl` before it happens, with the tip commit. `balai undo` or "Recently
   deleted" in the app recreates deleted branches.
 - **Folders.** Only known regenerable names, inside your home folder. Ambiguous names (`dist`, `build`, `out`) only
   when git ignores them in a tracked tree, so vendored code is never mistaken for build output.
@@ -123,7 +123,7 @@ The short version; the full rules are in [docs/safety.md](docs/safety.md).
 
 ## Configuration
 
-`~/.config/range-ta-chambre/config.json`, edited from Settings or by hand (`rtc config` prints it):
+`~/.config/balai/config.json`, edited from Settings or by hand (`balai config` prints it):
 
 ```json
 {
@@ -142,11 +142,11 @@ The short version; the full rules are in [docs/safety.md](docs/safety.md).
 ```
 
 `useGitHub` asks `gh pr list` for pull request states, which is how squash merges are recognised. The last scan is
-cached in `~/Library/Caches/range-ta-chambre/last-scan.json`.
+cached in `~/Library/Caches/balai/last-scan.json`.
 
 ## Updates and releases
 
-The app checks for updates daily (Settings > Updates, or Range ta chambre > Check for Updates…). Updates are signed
+The app checks for updates daily (Settings > Updates, or Balai > Check for Updates…). Updates are signed
 with an EdDSA key held by the maintainer and verified by the app, and they wait until any clean is finished. Releases
 are built by [GitHub Actions](.github/workflows/build.yml) from `v*` tags; every push to `main` also produces a
 downloadable build artifact. How releases are made: [docs/development.md](docs/development.md#releases-and-updates).
@@ -154,7 +154,7 @@ Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Building with the Command Line Tools only
 
-No Xcode needed: `swift build`, `swift run rtc-tests` (the self-checks), `scripts/bundle.sh`. Because the Command Line
+No Xcode needed: `swift build`, `swift run balai-tests` (the self-checks), `scripts/bundle.sh`. Because the Command Line
 Tools lack Xcode's macro plugins and test frameworks, the app avoids `@State` and other macros (it uses
 `@LocalState`, an alias of `SwiftUI.State`) and the tests are a plain executable. Details, launch arguments and the
 demo mode: [docs/development.md](docs/development.md). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -165,8 +165,8 @@ This is young software, and it deletes things. It is careful by design (proofs b
 journal, two confirmations for images), but read what a confirmation says before you accept it. To see what would
 happen without changing anything:
 
-- `rtc todo` and `rtc clean` (which asks before acting) show the candidates;
-- `rtc auto --dry-run` shows what automatic tidying would take;
+- `balai todo` and `balai clean` (which asks before acting) show the candidates;
+- `balai auto --dry-run` shows what automatic tidying would take;
 - the MCP `clean` tool is a dry run unless told otherwise;
 - `--demo` opens the app on invented data, with every action disabled.
 

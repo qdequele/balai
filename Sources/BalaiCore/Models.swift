@@ -148,7 +148,7 @@ public enum ScanStore {
     }
 }
 
-public struct RTCConfig: Codable, Equatable {
+public struct BalaiConfig: Codable, Equatable {
     public var roots: [String]
     /// Projects and worktrees untouched for this long are considered stale.
     public var staleDays: Int
@@ -167,7 +167,7 @@ public struct RTCConfig: Codable, Equatable {
     public init() { self.init(defaultsOnly: false) }
 
     init(defaultsOnly: Bool) {
-        roots = defaultsOnly ? [] : RTCConfig.defaultRoots()
+        roots = defaultsOnly ? [] : BalaiConfig.defaultRoots()
         staleDays = 30
         minFreeDiskGB = 20
         maxLoadPerCore = 1.5
@@ -181,7 +181,7 @@ public struct RTCConfig: Codable, Equatable {
     }
 
     public init(from decoder: Decoder) throws {
-        let d = RTCConfig()
+        let d = BalaiConfig()
         let c = try decoder.container(keyedBy: CodingKeys.self)
         roots = try c.decodeIfPresent([String].self, forKey: .roots) ?? d.roots
         staleDays = try c.decodeIfPresent(Int.self, forKey: .staleDays) ?? d.staleDays
@@ -199,8 +199,8 @@ public struct RTCConfig: Codable, Equatable {
     public static var url: URL { URL(fileURLWithPath: Paths.configDir + "/config.json") }
 
     /// Defaults with fictional roots, for demo mode (nothing read from disk).
-    public static var demo: RTCConfig {
-        var c = RTCConfig(defaultsOnly: true)
+    public static var demo: BalaiConfig {
+        var c = BalaiConfig(defaultsOnly: true)
         c.roots = ["~/Code"]
         c.minFreeDiskGB = 80
         return c
@@ -216,9 +216,9 @@ public struct RTCConfig: Codable, Equatable {
         return found.isEmpty ? ["~"] : found
     }
 
-    public static func load() -> RTCConfig {
+    public static func load() -> BalaiConfig {
         guard let data = try? Data(contentsOf: url),
-              let config = try? JSONDecoder().decode(RTCConfig.self, from: data) else { return RTCConfig() }
+              let config = try? JSONDecoder().decode(BalaiConfig.self, from: data) else { return BalaiConfig() }
         return config
     }
 
@@ -226,6 +226,6 @@ public struct RTCConfig: Codable, Equatable {
         try? FileManager.default.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(self) { try? data.write(to: RTCConfig.url, options: .atomic) }
+        if let data = try? encoder.encode(self) { try? data.write(to: BalaiConfig.url, options: .atomic) }
     }
 }

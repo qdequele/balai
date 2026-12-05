@@ -1,4 +1,4 @@
-import RTCCore
+import BalaiCore
 import SwiftUI
 
 struct TidyView: View {
@@ -99,7 +99,7 @@ struct TidyView: View {
                     } header: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Recently deleted").font(.headline).foregroundStyle(.primary)
-                            Text("Branches deleted by Range ta chambre. Restore recreates the branch at its last commit.")
+                            Text("Branches deleted by Balai. Restore recreates the branch at its last commit.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 4)
@@ -122,7 +122,7 @@ struct TidyView: View {
                 "Clean \(chosen.count) item\(chosen.count == 1 ? "" : "s") (\(formatBytes(model.selectedBytes)))?",
                 isPresented: $confirming
             ) {
-                Button("Range ta chambre !", role: .destructive) { model.clean(chosen) }
+                Button("Coup de balai !", role: .destructive) { model.clean(chosen) }
             } message: {
                 Text(confirmationMessage)
             }
@@ -201,7 +201,7 @@ struct TidyView: View {
             }
             Spacer()
             if !model.busy.isEmpty { ProgressView().controlSize(.small) }
-            Button("Range ta chambre !") { confirming = true }
+            Button("Coup de balai !") { confirming = true }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(chosen.isEmpty || !model.busy.isEmpty)

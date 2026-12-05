@@ -1,5 +1,5 @@
 import AppKit
-import RTCCore
+import BalaiCore
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -26,14 +26,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct RangeTaChambreApp: App {
+struct Main: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model = AppModel()
     @StateObject private var updates = Updates()
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
 
     var body: some Scene {
-        Window("Range ta chambre", id: "main") {
+        Window("Balai", id: "main") {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 900, minHeight: 560)
@@ -88,7 +88,7 @@ struct MenuBarContent: View {
             Text("\(formatBytes(model.tally.totalBytes)) tidied so far")
         }
         Divider()
-        Button("Open Range ta chambre") {
+        Button("Open Balai") {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -126,7 +126,7 @@ struct ContentView: View {
                 Divider()
                 StatusBar()
             }
-            .navigationTitle("Range ta chambre")
+            .navigationTitle("Balai")
             .hidingToolbarTitle()
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -282,7 +282,7 @@ struct SettingsView: View {
                             .foregroundStyle(rule.take ? Color.secondary : Color.secondary.opacity(0.8))
                             .font(.caption)
                     }
-                    Text("Every git action is journaled; deleted branches can be restored from “À ranger” or with `rtc undo`.")
+                    Text("Every git action is journaled; deleted branches can be restored from “À ranger” or with `balai undo`.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {

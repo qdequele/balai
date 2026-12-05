@@ -1,4 +1,4 @@
-import RTCCore
+import BalaiCore
 import SwiftUI
 
 extension Project {

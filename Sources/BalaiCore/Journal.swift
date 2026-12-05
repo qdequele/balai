@@ -29,7 +29,7 @@ public struct JournalEntry: Codable, Identifiable, Hashable {
 
 public enum Journal {
     /// Overridable so tests never write to the real journal.
-    public static var path = Paths.home + "/Library/Logs/range-ta-chambre/actions.jsonl"
+    public static var path = Paths.home + "/Library/Logs/balai/actions.jsonl"
     private static let lock = NSLock()
 
     static func encoder() -> JSONEncoder {

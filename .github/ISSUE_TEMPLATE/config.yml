@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security problem
-    url: https://github.com/qdequele/range-ta-chambre/blob/main/SECURITY.md
+    url: https://github.com/qdequele/balai/blob/main/SECURITY.md
     about: Something that could delete or expose data. Please read this first.

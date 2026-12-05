@@ -1,39 +1,39 @@
 #!/bin/bash
-# Builds "Range ta chambre.app" with the command line tools only (no Xcode needed).
+# Builds "Balai.app" with the command line tools only (no Xcode needed).
 # Usage: scripts/bundle.sh [--install] [--dmg]
 #   --install  copies the app to /Applications
-#   --dmg      also builds build/Range-ta-chambre-<version>.dmg (scripts/make-dmg.sh)
+#   --dmg      also builds build/Balai-<version>.dmg (scripts/make-dmg.sh)
 #
 # Environment (all optional):
-#   RTC_VERSION  CFBundleShortVersionString, e.g. 1.2.0 (default 0.1.0; CI passes the tag)
-#   RTC_BUILD    CFBundleVersion, an increasing integer (default 1; CI passes the run number)
-#   RTC_ARCHS    architectures, e.g. "arm64 x86_64" for a universal app (default: this Mac's)
-#   RTC_SPARKLE_PUBLIC_KEY  Sparkle EdDSA public key (default: contents of sparkle-public-key.txt).
+#   BALAI_VERSION  CFBundleShortVersionString, e.g. 1.2.0 (default 0.1.0; CI passes the tag)
+#   BALAI_BUILD    CFBundleVersion, an increasing integer (default 1; CI passes the run number)
+#   BALAI_ARCHS    architectures, e.g. "arm64 x86_64" for a universal app (default: this Mac's)
+#   BALAI_SPARKLE_PUBLIC_KEY  Sparkle EdDSA public key (default: contents of sparkle-public-key.txt).
 #                Without one the app is built with its updater disabled.
-#   RTC_NO_UPDATES=1  build with the updater disabled even when a key exists (local testing)
-#   RTC_SIGN_IDENTITY  code signing identity, e.g. "Developer ID Application: Jane Doe (TEAMID)" or its
+#   BALAI_NO_UPDATES=1  build with the updater disabled even when a key exists (local testing)
+#   BALAI_SIGN_IDENTITY  code signing identity, e.g. "Developer ID Application: Jane Doe (TEAMID)" or its
 #                SHA-1 from `security find-identity -v -p codesigning`. Default "-": ad-hoc signature.
 #                With an identity, everything gets the hardened runtime and a secure timestamp,
 #                which notarization requires (scripts/notarize.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${RTC_VERSION:-0.1.0}"
-BUILD="${RTC_BUILD:-1}"
-read -r -a ARCHS <<< "${RTC_ARCHS:-$(uname -m)}"
-PRODUCTS=(rtc RangeTaChambre)
-APP="build/Range ta chambre.app"
-FEED_URL="https://github.com/qdequele/range-ta-chambre/releases/latest/download/appcast.xml"
-PUBLIC_KEY="${RTC_SPARKLE_PUBLIC_KEY:-}"
+VERSION="${BALAI_VERSION:-0.1.0}"
+BUILD="${BALAI_BUILD:-1}"
+read -r -a ARCHS <<< "${BALAI_ARCHS:-$(uname -m)}"
+PRODUCTS=(balai BalaiApp)
+APP="build/Balai.app"
+FEED_URL="https://github.com/qdequele/balai/releases/latest/download/appcast.xml"
+PUBLIC_KEY="${BALAI_SPARKLE_PUBLIC_KEY:-}"
 if [[ -z "$PUBLIC_KEY" && -f sparkle-public-key.txt ]]; then
     PUBLIC_KEY="$(tr -d '[:space:]' < sparkle-public-key.txt)"
 fi
-if [[ "${RTC_NO_UPDATES:-}" == "1" ]]; then PUBLIC_KEY=""; fi
+if [[ "${BALAI_NO_UPDATES:-}" == "1" ]]; then PUBLIC_KEY=""; fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-# Build only the shipped products: rtc-tests uses @testable import, which needs a debug build.
+# Build only the shipped products: balai-tests uses @testable import, which needs a debug build.
 if [[ ${#ARCHS[@]} -eq 1 && "${ARCHS[0]}" == "$(uname -m)" ]]; then
     for product in "${PRODUCTS[@]}"; do swift build -c release --product "$product"; done
     BIN="$(swift build -c release --show-bin-path)"
@@ -73,10 +73,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Range ta chambre</string>
-    <key>CFBundleDisplayName</key><string>Range ta chambre</string>
-    <key>CFBundleIdentifier</key><string>app.rangetachambre.mac</string>
-    <key>CFBundleExecutable</key><string>RangeTaChambre</string>
+    <key>CFBundleName</key><string>Balai</string>
+    <key>CFBundleDisplayName</key><string>Balai</string>
+    <key>CFBundleIdentifier</key><string>com.qdequele.balai</string>
+    <key>CFBundleExecutable</key><string>BalaiApp</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -93,8 +93,12 @@ ${PUBLIC_KEY:+    <key>SUPublicEDKey</key><string>${PUBLIC_KEY}</string>}
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
+# Installs from when the command was `rtc` have links, MCP registrations and a daily job pointing at
+# Contents/MacOS/rtc: keep that path working.
+ln -s balai "$APP/Contents/MacOS/rtc"
+
 # Signatures, inside out: Sparkle's helpers, the framework, the CLI, then the app.
-IDENTITY="${RTC_SIGN_IDENTITY:--}"
+IDENTITY="${BALAI_SIGN_IDENTITY:--}"
 SIGN=(codesign --force --sign "$IDENTITY")
 # The hardened runtime only lets a process load code signed by the same team. An ad-hoc signature has
 # no team, so with one the app itself must stay without it or it could not load Sparkle.
@@ -109,7 +113,7 @@ SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 "${SIGN[@]}" -o runtime "$SPARKLE/Autoupdate"
 "${SIGN[@]}" -o runtime "$SPARKLE/Updater.app"
 "${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} "$APP/Contents/Frameworks/Sparkle.framework"
-"${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} --identifier app.rangetachambre.rtc "$APP/Contents/MacOS/rtc"
+"${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} --identifier com.qdequele.balai.cli "$APP/Contents/MacOS/balai"
 "${SIGN[@]}" ${RUNTIME[@]+"${RUNTIME[@]}"} "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]}, $([[ "$IDENTITY" == "-" ]] && echo "ad-hoc signature" || echo "signed by $IDENTITY"), updates $([[ -n "$PUBLIC_KEY" ]] && echo on || echo "off: no Sparkle public key"))"
@@ -117,10 +121,10 @@ echo "Built $APP ($VERSION, build $BUILD, ${ARCHS[*]}, $([[ "$IDENTITY" == "-" ]
 for arg in "$@"; do
     case "$arg" in
         --install)
-            rm -rf "/Applications/Range ta chambre.app"
+            rm -rf "/Applications/Balai.app"
             cp -R "$APP" /Applications/
             echo "Installed to /Applications" ;;
         --dmg)
-            RTC_VERSION="$VERSION" scripts/make-dmg.sh ;;
+            BALAI_VERSION="$VERSION" scripts/make-dmg.sh ;;
     esac
 done

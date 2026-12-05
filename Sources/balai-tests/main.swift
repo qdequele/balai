@@ -1,5 +1,5 @@
 import Foundation
-@testable import RTCCore
+@testable import BalaiCore
 
 var failures = 0
 var checks = 0
@@ -85,7 +85,7 @@ do {  // VerdictTests
         var p = Project(path: "/r", isGit: true)
         p.worktrees = [w]; p.branches = [b, loose]
         let scan = ScanResult(date: now, roots: [], projects: [p], duration: 0, gitHubChecked: false)
-        let c = Candidates.compute(scan, config: RTCConfig(), now: now)
+        let c = Candidates.compute(scan, config: BalaiConfig(), now: now)
         expect(c.count == 1 && c[0].kind == .worktree && c[0].confidence == .review)
         expect(c.allSatisfy { !$0.deleteBranch && !$0.forceDeleteBranch })
     }
@@ -220,7 +220,7 @@ do {  // SafetyTests
 
     test("artifactDetectionAndCleaningInARealRepo") {
         let fm = FileManager.default
-        let root = Paths.home + "/Library/Caches/range-ta-chambre/test-\(UUID().uuidString)"
+        let root = Paths.home + "/Library/Caches/balai/test-\(UUID().uuidString)"
         defer { try? fm.removeItem(atPath: root) }
         let repo = root + "/repo"
         for dir in ["node_modules/a", "dist", "build", "src", "crate/target/debug"] {
@@ -327,7 +327,7 @@ do {  // AutoTidyTests
         recent.artifacts = [Artifact(path: "/s/node_modules", kind: .deps, tool: "npm", sizeBytes: 100)]
         let scan = ScanResult(date: now, roots: [], projects: [stale, recent], duration: 0, gitHubChecked: false)
 
-        var config = RTCConfig()
+        var config = BalaiConfig()
         let plan = AutoTidy.plan(scan: scan, config: config, now: now)
         expect(Set(plan.map(\.id)) == ["artifact:/r/node_modules", "worktree:/r/wt/done-old", "worktree:/r/wt/gone",
                                        "branch:/r#loose"])
@@ -340,10 +340,10 @@ do {  // AutoTidyTests
     }
 
     test("launchAgentPlist") {
-        let data = try AutoTidy.launchAgentPlist(rtcPath: "/Apps/rtc", hour: 9)
+        let data = try AutoTidy.launchAgentPlist(cliPath: "/Apps/balai", hour: 9)
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         expect(plist?["Label"] as? String == AutoTidy.agentLabel)
-        expect(plist?["ProgramArguments"] as? [String] == ["/Apps/rtc", "auto"])
+        expect(plist?["ProgramArguments"] as? [String] == ["/Apps/balai", "auto"])
         expect((plist?["StartCalendarInterval"] as? [String: Int])?["Hour"] == 9)
         expect(plist?["RunAtLoad"] as? Bool == false)
     }
@@ -391,7 +391,7 @@ do {  // AutoTidyTests
             for case let rel as String in e { try? fm.setAttributes([.modificationDate: past], ofItemAtPath: root + "/" + rel) }
         }
 
-        var config = RTCConfig()
+        var config = BalaiConfig()
         config.roots = [projects]; config.useGitHub = false; config.autoTidyDocker = false
         let scanner = Scanner(config: config)
         scanner.persist = false  // never replace the user's cached scan
@@ -435,7 +435,7 @@ do {  // WorktreeDependencyTests
             wt("empty", .active, deps: 0),
         ]
         let scan = ScanResult(date: now, roots: [], projects: [p], duration: 0, gitHubChecked: false)
-        let all = Candidates.compute(scan, config: RTCConfig(), now: now)
+        let all = Candidates.compute(scan, config: BalaiConfig(), now: now)
         let deps = all.filter { $0.confidence == .dependencies }
         // The main checkout of an active project is offered too (opt-in), alongside kept worktrees.
         expect(deps.map(\.path) == ["/r/node_modules", "/r/.claude/worktrees/active/node_modules",
@@ -594,7 +594,7 @@ do {  // BackupTests
             _ = Git.run(["clone", "-q", origin, path], in: root)
             return path
         }
-        var config = RTCConfig()
+        var config = BalaiConfig()
         config.useGitHub = false
         func safety(_ path: String) -> BackupSafety? { Backup.assess(path: path, config: config)?.backup }
 
@@ -697,15 +697,15 @@ do {  // DemoTests
         // Every worktree state is represented, and the tidy list is not empty.
         let verdicts = Set(scan.projects.flatMap(\.worktrees).map(\.verdict))
         expect(verdicts == [.done, .review, .stale, .dirty, .locked, .active, .prunable])
-        expect(!Candidates.compute(scan, config: RTCConfig.demo, now: now).isEmpty)
+        expect(!Candidates.compute(scan, config: BalaiConfig.demo, now: now).isEmpty)
     }
 }
 
 do {  // UpdateSafetyTests
     test("translocatedAppNeverLinksTheCLI") {
-        let saved = Optimizations.rtcPath
-        defer { Optimizations.rtcPath = saved }
-        Optimizations.rtcPath = "/private/var/folders/x/AppTranslocation/ABC/d/Range ta chambre.app/Contents/MacOS/rtc"
+        let saved = Optimizations.cliPath
+        defer { Optimizations.cliPath = saved }
+        Optimizations.cliPath = "/private/var/folders/x/AppTranslocation/ABC/d/Balai.app/Contents/MacOS/balai"
         // Refused before touching anything: a link to a translocated copy breaks, and Sparkle cannot update it.
         expectThrows { _ = try Optimizations.apply("cli-link", scan: nil) }
         expectThrows { _ = try Optimizations.apply("mcp-claude", scan: nil) }
@@ -803,6 +803,33 @@ do {  // TallyTests
         expect(Cleaner.foreignOwnerHint("/usr/bin/true")?.contains("belongs to root") == true)
         // A refused deletion frees nothing and counts nothing.
         expect(!Cleaner.clean(c).ok && Tally.load().totalBytes == before.totalBytes + 12_345)
+    }
+}
+
+do {  // LegacyTests
+    test("oldFoldersMoveWithoutOverwriting") {
+        let fm = FileManager.default
+        let home = Paths.cacheDir + "/legacy-test-\(UUID().uuidString)"
+        defer { try? fm.removeItem(atPath: home) }
+        let oldConfig = home + "/.config/range-ta-chambre", oldLogs = home + "/Library/Logs/range-ta-chambre"
+        for dir in [oldConfig, oldLogs, home + "/Library/Logs/balai"] { try fm.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+        try "old config".write(toFile: oldConfig + "/config.json", atomically: true, encoding: .utf8)
+        try "old tally".write(toFile: oldConfig + "/tally.json", atomically: true, encoding: .utf8)
+        try "old journal".write(toFile: oldLogs + "/actions.jsonl", atomically: true, encoding: .utf8)
+        try "old log".write(toFile: oldLogs + "/auto.log", atomically: true, encoding: .utf8)
+        try "new journal".write(toFile: home + "/Library/Logs/balai/actions.jsonl", atomically: true, encoding: .utf8)
+        Legacy.moveFolders(home: home)
+        let read = { (path: String) in try? String(contentsOfFile: home + path, encoding: .utf8) }
+        // Everything moves over, and the emptied folder goes.
+        expect(read("/.config/balai/config.json") == "old config" && read("/.config/balai/tally.json") == "old tally")
+        expect(!fm.fileExists(atPath: oldConfig))
+        // A file already there under the new name is kept, and the old one is not lost.
+        expect(read("/Library/Logs/balai/actions.jsonl") == "new journal" && read("/Library/Logs/balai/auto.log") == "old log")
+        expect(read("/Library/Logs/range-ta-chambre/actions.jsonl") == "old journal")
+        // Twice is harmless; with nothing old it does nothing.
+        Legacy.moveFolders(home: home)
+        expect(read("/.config/balai/config.json") == "old config")
+        expect(!fm.fileExists(atPath: home + "/Library/Caches/balai"))
     }
 }
 

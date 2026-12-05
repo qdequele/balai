@@ -23,7 +23,7 @@ else
 fi
 [[ $# -gt 0 ]] || { echo "usage: $0 <path to .app or .dmg>..." >&2; exit 2; }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/rtc-notarize.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/balai-notarize.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 for target in "$@"; do

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Running total of the bytes every cleanup freed, shared by the app, `rtc` and the MCP server.
+/// Running total of the bytes every cleanup freed, shared by the app, `balai` and the MCP server.
 /// Every path that deletes something reports to `Tally.add`, so the count does not depend on
 /// which of the three did the work.
 public struct Tally: Codable, Equatable {
@@ -42,7 +42,7 @@ public struct Tally: Codable, Equatable {
     }
 
     /// Adds freed bytes and returns the total before and after. The file is locked for the
-    /// read and the write, because the app and a scheduled `rtc auto` can clean at the same time.
+    /// read and the write, because the app and a scheduled `balai auto` can clean at the same time.
     @discardableResult
     public static func add(_ bytes: Int64) -> (before: Int64, after: Int64) {
         guard bytes > 0 else { let total = load().totalBytes; return (total, total) }

@@ -68,26 +68,26 @@ public struct Optimization: Codable, Identifiable {
 }
 
 public enum Optimizations {
-    public static let mcpName = "range-ta-chambre"
-    /// Path of the `rtc` binary; hosts set it (the app points to its bundled copy).
-    public static var rtcPath: String = {
+    public static let mcpName = "balai"
+    /// Path of the `balai` binary; hosts set it (the app points to its bundled copy).
+    public static var cliPath: String = {
         let path = Bundle.main.executablePath ?? CommandLine.arguments[0]
         return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }()
 
     /// A quarantined app opened in place runs from a random read-only copy
     /// (App Translocation): links or registrations to that path break, and Sparkle cannot update it.
-    static var isTranslocated: Bool { rtcPath.contains("/AppTranslocation/") }
+    static var isTranslocated: Bool { cliPath.contains("/AppTranslocation/") }
     static let translocatedNote = "move the app to /Applications first"
 
     static var cargoConfig: String { "\(Paths.home)/.cargo/config.toml" }
     static var claudeSettings: String { "\(Paths.home)/.claude/settings.json" }
     static var sharedTargetDir: String { "\(Paths.home)/.cache/cargo-target" }
-    static var cliLink: String { "\(Paths.home)/.local/bin/rtc" }
+    static var cliLink: String { "\(Paths.home)/.local/bin/balai" }
     static let tmAttribute = "com.apple.metadata:com_apple_backup_excludeItem"
 
     public static let agentInstructions = """
-        ## Machine hygiene (range-ta-chambre)
+        ## Machine hygiene (balai)
         - Before a heavy build, install or full test run, call the `dev_env_status` MCP tool. \
         If it reports warnings (low disk, memory pressure, high load, too many agents), wait or lower parallelism instead of piling on.
         - When a task is merged, remove its worktree with `git worktree remove` instead of leaving it behind. \
@@ -101,7 +101,7 @@ public enum Optimizations {
         let fm = FileManager.default
         try fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         if fm.fileExists(atPath: path) {
-            let backup = path + ".rtc-backup"
+            let backup = path + ".balai-backup"
             try? fm.removeItem(atPath: backup)
             try fm.copyItem(atPath: path, toPath: backup)
         }
@@ -143,7 +143,7 @@ public enum Optimizations {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: "\(Paths.home)/.claude.json")),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let servers = root["mcpServers"] as? [String: Any] else { return false }
-        return servers[mcpName] != nil
+        return servers[mcpName] != nil || servers[Legacy.name] != nil  // registered before the rename
     }
 
     public static func all(scan: ScanResult?) -> [Optimization] {
@@ -152,7 +152,7 @@ public enum Optimizations {
         let mcpSnippet = """
             {
               "mcpServers": {
-                "\(mcpName)": { "command": "\(rtcPath)", "args": ["mcp"] }
+                "\(mcpName)": { "command": "\(cliPath)", "args": ["mcp"] }
               }
             }
             """
@@ -162,7 +162,7 @@ public enum Optimizations {
         let registered = claudeMCPRegistered()
         list.append(Optimization(
             id: "mcp-claude", title: "Give coding agents eyes on the machine",
-            summary: "Register the range-ta-chambre MCP server in Claude Code (user scope).",
+            summary: "Register the balai MCP server in Claude Code (user scope).",
             detail: "Agents get `dev_env_status` (disk, RAM, load, running agents and your limits), `list_projects`, `cleanup_candidates`, `list_caches` and a dry-run-first `clean` tool. For other clients, copy the JSON snippet.",
             state: registered ? .applied : (hasClaude && !isTranslocated) ? .available : .unavailable,
             note: registered ? "registered" : !hasClaude ? "`claude` CLI not found" : isTranslocated ? translocatedNote : "",
@@ -177,11 +177,11 @@ public enum Optimizations {
         // CLI
         let linkTarget = try? fm.destinationOfSymbolicLink(atPath: cliLink)
         list.append(Optimization(
-            id: "cli-link", title: "Install the `rtc` command",
+            id: "cli-link", title: "Install the `balai` command",
             summary: "Symlink the CLI into ~/.local/bin.",
-            detail: "`rtc scan`, `rtc todo`, `rtc clean`, `rtc caches`, `rtc status` from any terminal or script.",
-            state: linkTarget == rtcPath ? .applied : isTranslocated ? .unavailable : .available,
-            note: isTranslocated ? translocatedNote : linkTarget.map { $0 == rtcPath ? "" : "currently points to \($0)" } ?? "",
+            detail: "`balai scan`, `balai todo`, `balai clean`, `balai caches`, `balai status` from any terminal or script.",
+            state: linkTarget == cliPath ? .applied : isTranslocated ? .unavailable : .available,
+            note: isTranslocated ? translocatedNote : linkTarget.map { $0 == cliPath ? "" : "currently points to \($0)" } ?? "",
             actionLabel: "Install"))
 
         // Rust
@@ -229,7 +229,7 @@ public enum Optimizations {
             list.append(Optimization(
                 id: "claude-retention", title: "Shorter Claude Code session retention",
                 summary: "Set `cleanupPeriodDays` to 14 in ~/.claude/settings.json.",
-                detail: "Claude Code keeps transcripts and file checkpoints for 30 days by default. With several agents a day that reaches gigabytes. The file is rewritten with sorted keys; a `.rtc-backup` copy is kept.",
+                detail: "Claude Code keeps transcripts and file checkpoints for 30 days by default. With several agents a day that reaches gigabytes. The file is rewritten with sorted keys; a `.balai-backup` copy is kept.",
                 state: days != nil ? .applied : .available, note: days.map { "\($0) days" } ?? "default: 30 days",
                 actionLabel: "Set to 14 days"))
         }
@@ -268,11 +268,11 @@ public enum Optimizations {
 
         // Automatic tidying without the app open
         let agentInstalled = fm.fileExists(atPath: AutoTidy.agentPath)
-        let autoOn = RTCConfig.load().autoTidy
+        let autoOn = BalaiConfig.load().autoTidy
         list.append(Optimization(
             id: "auto-tidy-agent", title: "Keep it tidy while the app is closed",
-            summary: "A LaunchAgent runs `rtc auto` every day at 11:00.",
-            detail: "It does the same narrow, journaled clean as the app's automatic mode, and nothing at all unless “Keep it tidy automatically” is on in Settings. Output goes to ~/Library/Logs/range-ta-chambre/auto.log.",
+            summary: "A LaunchAgent runs `balai auto` every day at 11:00.",
+            detail: "It does the same narrow, journaled clean as the app's automatic mode, and nothing at all unless “Keep it tidy automatically” is on in Settings. Output goes to ~/Library/Logs/balai/auto.log.",
             state: agentInstalled ? .applied : .available,
             note: agentInstalled ? (autoOn ? "installed" : "installed, but automatic tidying is off") : "",
             actionLabel: "Install", removeLabel: "Remove"))
@@ -303,14 +303,14 @@ public enum Optimizations {
             return "set \(section).\(key) = \(raw) in \(Paths.tilde(cargoConfig))"
         }
         if id == "tm-projects" {
-            throw CleanError(message: "pick projects in the app's Optimizations screen, or use `rtc backup exclude <path>`")
+            throw CleanError(message: "pick projects in the app's Optimizations screen, or use `balai backup exclude <path>`")
         }
         if ["mcp-claude", "cli-link"].contains(id), isTranslocated {
             throw CleanError(message: "the app runs from a temporary copy; \(translocatedNote)")
         }
         switch id {
         case "mcp-claude":
-            let r = Shell.run("claude", ["mcp", "add", "--scope", "user", mcpName, "--", rtcPath, "mcp"], timeout: 30)
+            let r = Shell.run("claude", ["mcp", "add", "--scope", "user", mcpName, "--", cliPath, "mcp"], timeout: 30)
             guard r.ok else { throw CleanError(message: (r.stderr + r.stdout).trimmingCharacters(in: .whitespacesAndNewlines)) }
             return "registered \(mcpName) in Claude Code; restart running sessions to load it"
         case "cli-link":
@@ -318,8 +318,8 @@ public enum Optimizations {
             try fm.createDirectory(atPath: (cliLink as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             if (try? fm.destinationOfSymbolicLink(atPath: cliLink)) != nil { try fm.removeItem(atPath: cliLink) }
             guard !fm.fileExists(atPath: cliLink) else { throw CleanError(message: "\(cliLink) exists and is not a symlink") }
-            try fm.createSymbolicLink(atPath: cliLink, withDestinationPath: rtcPath)
-            return "linked \(Paths.tilde(cliLink)) to \(rtcPath)"
+            try fm.createSymbolicLink(atPath: cliLink, withDestinationPath: cliPath)
+            return "linked \(Paths.tilde(cliLink)) to \(cliPath)"
         case "cargo-shared-target":
             return try setCargo("build", "target-dir", "\"\(sharedTargetDir)\"")
         case "cargo-sccache":
@@ -356,8 +356,8 @@ public enum Optimizations {
         case "auto-tidy-agent":
             let fm = FileManager.default
             try fm.createDirectory(atPath: (AutoTidy.agentPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try fm.createDirectory(atPath: "\(Paths.home)/Library/Logs/range-ta-chambre", withIntermediateDirectories: true)
-            try AutoTidy.launchAgentPlist(rtcPath: rtcPath).write(to: URL(fileURLWithPath: AutoTidy.agentPath), options: .atomic)
+            try fm.createDirectory(atPath: "\(Paths.home)/Library/Logs/balai", withIntermediateDirectories: true)
+            try AutoTidy.launchAgentPlist(cliPath: cliPath).write(to: URL(fileURLWithPath: AutoTidy.agentPath), options: .atomic)
             _ = Shell.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(AutoTidy.agentLabel)"], timeout: 10)
             let r = Shell.run("/bin/launchctl", ["bootstrap", "gui/\(getuid())", AutoTidy.agentPath], timeout: 10)
             guard r.ok else { throw CleanError(message: "launchctl: " + r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }

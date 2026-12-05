@@ -80,7 +80,7 @@ public final class MCPServer {
     }
 
     func call(_ name: String, _ args: [String: Any]) throws -> String {
-        let config = RTCConfig.load()
+        let config = BalaiConfig.load()
         switch name {
         case "dev_env_status":
             let s = SystemStats.snapshot(config: config)
@@ -226,7 +226,7 @@ public final class MCPServer {
             return result([
                 "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": Optimizations.mcpName, "title": "Range ta chambre", "version": MCPServer.version],
+                "serverInfo": ["name": Optimizations.mcpName, "title": "Balai", "version": MCPServer.version],
                 "instructions": "Disk, memory and CPU hygiene for this development Mac. Check `dev_env_status` before heavy work. Use `cleanup_candidates` then `clean` (dry run first, and ask the user) to free disk space.",
             ])
         case "ping":

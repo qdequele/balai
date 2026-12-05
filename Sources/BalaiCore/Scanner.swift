@@ -113,7 +113,7 @@ public enum ArtifactRules {
 }
 
 public final class Scanner {
-    public var config: RTCConfig
+    public var config: BalaiConfig
     public var progress: (String) -> Void = { _ in }
 
     static let markers: [(file: String, stack: String)] = [
@@ -130,7 +130,7 @@ public final class Scanner {
     ]
     static let maxDiscoveryDepth = 5
 
-    public init(config: RTCConfig = .load()) { self.config = config }
+    public init(config: BalaiConfig = .load()) { self.config = config }
 
     /// Saves the result as the last scan (the app and the CLI read it). Tests turn it off.
     public var persist = true

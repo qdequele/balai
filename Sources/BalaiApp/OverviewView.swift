@@ -1,4 +1,4 @@
-import RTCCore
+import BalaiCore
 import SwiftUI
 
 struct OverviewView: View {
@@ -32,7 +32,7 @@ struct OverviewView: View {
             .padding(20)
         }
         .task {
-            model.refreshTally()  // a scheduled `rtc auto` or an agent may have cleaned meanwhile
+            model.refreshTally()  // a scheduled `balai auto` or an agent may have cleaned meanwhile
             while !Task.isCancelled {
                 await model.refreshStats()
                 try? await Task.sleep(for: .seconds(5))

@@ -1,8 +1,8 @@
 # Safety model
 
-Range ta chambre deletes things: worktrees, branches, dependency and build folders, caches, Docker images. These are
-the rules it follows. They are enforced in `Sources/RTCCore` (shared by the app, the `rtc` CLI and the MCP server) and
-covered by the self-checks in `Sources/rtc-tests`.
+Balai deletes things: worktrees, branches, dependency and build folders, caches, Docker images. These are
+the rules it follows. They are enforced in `Sources/BalaiCore` (shared by the app, the `balai` CLI and the MCP server) and
+covered by the self-checks in `Sources/balai-tests`.
 
 ## Worktrees and branches
 
@@ -29,17 +29,17 @@ How things are removed:
   invisible to `-d`).
 - In the app nothing but stale build and dependency folders is preselected. Worktrees and branches are always ticked by
   hand, and the confirmation states separately how many folders, worktrees and branches will go.
-- `rtc clean` rescans before acting and asks for confirmation unless `--yes` is passed.
+- `balai clean` rescans before acting and asks for confirmation unless `--yes` is passed.
 
 ## Journal and undo
 
-Before any worktree removal or branch deletion, a line is appended to `~/Library/Logs/range-ta-chambre/actions.jsonl`
+Before any worktree removal or branch deletion, a line is appended to `~/Library/Logs/balai/actions.jsonl`
 with the time, repository, branch, tip commit and worktree path, then a second line with the outcome. This happens in
-the lowest layer, so the app, `rtc` and the MCP `clean` tool all go through it. Time Machine exclusion changes,
+the lowest layer, so the app, `balai` and the MCP `clean` tool all go through it. Time Machine exclusion changes,
 automatic tidy runs and Docker image removals are journaled too.
 
-- `rtc undo --list` shows the journal.
-- `rtc undo` (or "Recently deleted" > Restore in À ranger) recreates deleted branches at their recorded tip with
+- `balai undo --list` shows the journal.
+- `balai undo` (or "Recently deleted" > Restore in À ranger) recreates deleted branches at their recorded tip with
   `git branch <name> <sha>`, refusing if a branch with that name exists.
 
 A removed worktree's files cannot be brought back (git refused to remove it if it held uncommitted work); its branch
@@ -73,7 +73,7 @@ can.
   listing the exact images (name, size, age, total), fetched at that moment. If Docker cannot be queried nothing is
   offered. Exactly the listed images that are still eligible are removed with `docker image rm`, without `--force`;
   never a blanket `prune -a`.
-- `rtc caches clean <id>` asks twice for these two (or `--yes --yes-really`). MCP `clean` refuses them with
+- `balai caches clean <id>` asks twice for these two (or `--yes --yes-really`). MCP `clean` refuses them with
   `dry_run=false` unless `confirm_images: true`, and the dry run returns the image list.
 
 ## Time Machine
@@ -88,7 +88,7 @@ can.
   - `local-only`: no remote. Never offered.
 - Only `recoverable` projects are preselected. `partly` ones need ticking and a confirmation (`--force` in the CLI).
   When an excluded project later gains local-only work, À ranger says so, with "Include again".
-- Every exclusion can be undone (Include again, `rtc backup include`). No MCP tool changes exclusions.
+- Every exclusion can be undone (Include again, `balai backup include`). No MCP tool changes exclusions.
 
 ## Automatic tidying
 
@@ -102,10 +102,10 @@ Off by default (`autoTidy` in the configuration, or Settings > "Keep it tidy aut
 
 It never takes anything rated `review`, dependencies of checkouts in use, slow-to-rebuild or informational caches,
 package manager stores, tagged images, containers, volumes, or Time Machine exclusions. Preview with
-`rtc auto --dry-run` or Settings > "Preview now"; MCP `cleanup_candidates` marks the items it would take with
+`balai auto --dry-run` or Settings > "Preview now"; MCP `cleanup_candidates` marks the items it would take with
 `auto_tidy: true`. Each run is journaled.
 
 ## Settings that change config files
 
-Optimizations change one file each, only when you click, and back it up next to itself as `<file>.rtc-backup`
+Optimizations change one file each, only when you click, and back it up next to itself as `<file>.balai-backup`
 (`~/.cargo/config.toml`, `~/.claude/settings.json`); git settings go through `git config --global`.

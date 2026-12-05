@@ -49,7 +49,7 @@ public struct Candidate: Codable, Identifiable, Hashable {
 }
 
 public enum Candidates {
-    public static func compute(_ scan: ScanResult, config: RTCConfig, now: Date = Date()) -> [Candidate] {
+    public static func compute(_ scan: ScanResult, config: BalaiConfig, now: Date = Date()) -> [Candidate] {
         var result: [Candidate] = []
         for p in scan.projects {
             var removedWorktrees = Set<String>()
@@ -212,7 +212,7 @@ public enum Cleaner {
 
     /// `force` (`git branch -D`) must only be set when a merged pull request contains the
     /// local tip (squash merges are invisible to `git branch -d`). Ancestry merges use `-d`.
-    /// The tip is journaled first, so `rtc undo` can recreate the branch.
+    /// The tip is journaled first, so `balai undo` can recreate the branch.
     public static func deleteBranch(repo: String, name: String, force: Bool) -> (ok: Bool, message: String) {
         let tip = Git.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(name)"], in: repo, timeout: 5).trimmed
         guard !tip.isEmpty else { return (false, "no branch named \(name)") }

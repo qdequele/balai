@@ -1,39 +1,40 @@
 import Foundation
-import RTCCore
+import BalaiCore
 
 let usage = """
-    rtc - Range ta chambre ! Tidy up your development Mac.
+    balai - Un coup de balai ! Tidy up your development Mac.
 
     USAGE
-      rtc scan [--no-gh] [--json]   Find projects, worktrees and regenerable folders
-      rtc todo [--rescan]           What can be tidied up, with ids
-      rtc clean [--all] [--deps] [--yes]
+      balai scan [--no-gh] [--json]   Find projects, worktrees and regenerable folders
+      balai todo [--rescan]           What can be tidied up, with ids
+      balai clean [--all] [--deps] [--yes]
                                     Clean the safe candidates (--all: also the ones to review,
                                     --deps: also every other dependency/build folder, in use or not;
                                     --worktree-deps is an alias)
-      rtc auto [--dry-run] [--force]
+      balai auto [--dry-run] [--force]
                                     Keep obvious things tidy (needs autoTidy: true in the
                                     config, or --force); --dry-run only shows the plan
-      rtc undo [--list] [<id>] [--yes]
-                                    Recreate branches deleted by rtc or the app (journal:
-                                    ~/Library/Logs/range-ta-chambre/actions.jsonl)
-      rtc backup [--json]           Which git projects could be cloned back, and their Time Machine state
-      rtc backup exclude <path>... [--force]
+      balai undo [--list] [<id>] [--yes]
+                                    Recreate branches deleted by balai or the app (journal:
+                                    ~/Library/Logs/balai/actions.jsonl)
+      balai backup [--json]           Which git projects could be cloned back, and their Time Machine state
+      balai backup exclude <path>... [--force]
                                     Leave projects out of Time Machine (recoverable ones; --force
                                     for projects with local-only work, never without a remote)
-      rtc backup include <path>...  Back them up again
-      rtc caches                    Machine-wide caches (package managers, Docker, agents...)
-      rtc caches clean <id> [--yes] Clean one cache; Docker images ask twice, after listing them
+      balai backup include <path>...  Back them up again
+      balai caches                    Machine-wide caches (package managers, Docker, agents...)
+      balai caches clean <id> [--yes] Clean one cache; Docker images ask twice, after listing them
                                     (or --yes --yes-really)
-      rtc status [--json]           Disk, memory, load, running coding agents, limits, and how
+      balai status [--json]           Disk, memory, load, running coding agents, limits, and how
                                     much was tidied so far
-      rtc tips [apply <id>]         Optimizations for machines running coding agents
-      rtc mcp                       Run the MCP server on stdio
-      rtc config                    Show the configuration file
+      balai tips [apply <id>]         Optimizations for machines running coding agents
+      balai mcp                       Run the MCP server on stdio
+      balai config                    Show the configuration file
 
     Nothing is deleted without confirmation. Worktrees are never force-removed.
     """
 
+Legacy.migrate()  // settings and journal of an install from when this was "Range ta chambre" and `rtc`
 var args = Array(CommandLine.arguments.dropFirst())
 let command = args.isEmpty ? "help" : args.removeFirst()
 func flag(_ name: String) -> Bool { args.contains(name) }
@@ -63,7 +64,7 @@ func encode<T: Encodable>(_ value: T) -> String {
 }
 
 func runScan() -> ScanResult {
-    var config = RTCConfig.load()
+    var config = BalaiConfig.load()
     if flag("--no-gh") { config.useGitHub = false }
     let scanner = Scanner(config: config)
     if tty { scanner.progress = { stderr("  \($0)") } }
@@ -93,7 +94,7 @@ func printCandidates(_ candidates: [Candidate]) {
         guard !items.isEmpty else { continue }
         let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
         let title = group == .safe ? "Safe to clean" : group == .review ? "Worth a look"
-            : "Dependencies and build folders (opt-in: rtc clean --deps)"
+            : "Dependencies and build folders (opt-in: balai clean --deps)"
         print(style("\n\(title) (\(formatBytes(total)))", "1"))
         for c in items {
             let what = c.kind == .artifact ? c.title : "\(c.projectName) \(c.kind.rawValue) \(c.title)"
@@ -115,23 +116,23 @@ case "scan":
             print("  └ \(pad(String((w.branch ?? w.name).prefix(40)), 41)) \(size(w.sizeBytes))  \(verdictLabel(w.verdict)) \(style(w.reason, "2"))")
         }
     }
-    let candidates = Candidates.compute(scan, config: RTCConfig.load())
+    let candidates = Candidates.compute(scan, config: BalaiConfig.load())
     let finished = candidates.filter { $0.confidence != .dependencies }
     let deps = candidates.filter { $0.confidence == .dependencies }
     print("\n\(finished.count) things to tidy up (\(formatBytes(finished.reduce(0) { $0 + $1.sizeBytes })))"
-          + ", plus \(formatBytes(deps.reduce(0) { $0 + $1.sizeBytes })) of other dependency and build folders. See `rtc todo`.")
+          + ", plus \(formatBytes(deps.reduce(0) { $0 + $1.sizeBytes })) of other dependency and build folders. See `balai todo`.")
 
 case "todo":
     let scan = storedScan()
-    let candidates = Candidates.compute(scan, config: RTCConfig.load())
+    let candidates = Candidates.compute(scan, config: BalaiConfig.load())
     if flag("--json") { print(encode(candidates)); break }
     if candidates.isEmpty { print("C'est propre. Nothing to tidy up."); break }
     printCandidates(candidates)
-    print(style("\nScanned \(relativeAge(scan.date)). Run `rtc clean` to clean the safe ones.", "2"))
+    print(style("\nScanned \(relativeAge(scan.date)). Run `balai clean` to clean the safe ones.", "2"))
 
 case "clean":
     let scan = runScan()  // always act on fresh verdicts
-    var candidates = Candidates.compute(scan, config: RTCConfig.load())
+    var candidates = Candidates.compute(scan, config: BalaiConfig.load())
     var groups: Set<Candidate.Confidence> = [.safe]
     if flag("--all") { groups.insert(.review) }
     if flag("--deps") || flag("--worktree-deps") { groups.insert(.dependencies) }
@@ -154,10 +155,10 @@ case "clean":
     announceStep()
 
 case "auto":
-    let config = RTCConfig.load()
+    let config = BalaiConfig.load()
     let dryRun = flag("--dry-run")
     if !config.autoTidy && !dryRun && !flag("--force") {
-        print("Automatic tidying is off (autoTidy in \(Paths.tilde(RTCConfig.url.path))). Nothing done.")
+        print("Automatic tidying is off (autoTidy in \(Paths.tilde(BalaiConfig.url.path))). Nothing done.")
         break
     }
     var scanConfig = config
@@ -183,7 +184,7 @@ case "auto":
         print("  \(dryRun ? "would run" : d.ok ? style("ok", "32") : style("failed", "31"))  \(d.command)\(d.freed > 0 ? " (\(formatBytes(d.freed)))" : "")")
     }
     let total = report.planned.reduce(Int64(0)) { $0 + $1.sizeBytes }
-    print(dryRun ? "\nWould free about \(formatBytes(total)) (plus Docker)." : "\nFreed \(formatBytes(report.freedBytes)). Undo branches with `rtc undo`.")
+    print(dryRun ? "\nWould free about \(formatBytes(total)) (plus Docker)." : "\nFreed \(formatBytes(report.freedBytes)). Undo branches with `balai undo`.")
     if !dryRun { announceStep() }
 
 case "undo":
@@ -201,7 +202,7 @@ case "undo":
     }
     let ids = args.filter { !$0.hasPrefix("--") }
     let targets = ids.isEmpty ? restorable : restorable.filter { e in ids.contains { e.id.hasPrefix($0) } }
-    if targets.isEmpty { print("Nothing to restore. See `rtc undo --list`."); break }
+    if targets.isEmpty { print("Nothing to restore. See `balai undo --list`."); break }
     for e in targets { print("  \(pad((e.repo as NSString).lastPathComponent, 20)) \(e.branch ?? "")  at \(e.tip?.prefix(10) ?? "")") }
     if !flag("--yes") {
         print("\nRecreate these \(targets.count) branches? [y/N] ", terminator: "")
@@ -221,7 +222,7 @@ case "backup":
     }
     switch sub {
     case "exclude":
-        if paths.isEmpty { stderr("usage: rtc backup exclude <path>... [--force]"); exit(2) }
+        if paths.isEmpty { stderr("usage: balai backup exclude <path>... [--force]"); exit(2) }
         var failed = false
         for path in paths {
             guard let p = Backup.assess(path: path) else { print("  \(style("skipped", "31"))  \(path): not a git project root"); failed = true; continue }
@@ -230,7 +231,7 @@ case "backup":
         }
         if failed { exit(1) }
     case "include":
-        if paths.isEmpty { stderr("usage: rtc backup include <path>..."); exit(2) }
+        if paths.isEmpty { stderr("usage: balai backup include <path>..."); exit(2) }
         for path in paths {
             do { print("  \(style("ok", "32"))  " + (try Backup.include(path: path))) }
             catch { print("  \(style("failed", "31"))  \(error.localizedDescription)") }
@@ -263,9 +264,9 @@ case "backup":
         let stale = Backup.staleExclusions(scan)
         if !stale.isEmpty {
             print(style("\nExcluded from backup but with local-only work:", "31"))
-            for p in stale { print("  \(p.name): \(p.backup!.reasons.joined(separator: "; ")). Fix: rtc backup include \(Paths.tilde(p.path))") }
+            for p in stale { print("  \(p.name): \(p.backup!.reasons.joined(separator: "; ")). Fix: balai backup include \(Paths.tilde(p.path))") }
         }
-        print(style("\nScanned \(relativeAge(scan.date)). Exclude with `rtc backup exclude <path>`.", "2"))
+        print(style("\nScanned \(relativeAge(scan.date)). Exclude with `balai backup exclude <path>`.", "2"))
     }
 
 case "caches":
@@ -275,7 +276,7 @@ case "caches":
     }
     if args.first == "clean" {
         guard let id = args.dropFirst().first(where: { !$0.hasPrefix("--") }) else {
-            stderr("usage: rtc caches clean <id> [--yes] [--yes-really]   (ids: rtc caches --json)"); exit(2)
+            stderr("usage: balai caches clean <id> [--yes] [--yes-really]   (ids: balai caches --json)"); exit(2)
         }
         guard let entry = Caches.scan().first(where: { $0.id == id }) else { stderr("unknown or empty cache: \(id)"); exit(1) }
         guard entry.canClean else { print("\(entry.name) is informational: \(entry.detail)"); break }
@@ -350,15 +351,15 @@ case "tips":
         print("\(mark) \(style(o.title, "1")) \(style("(\(o.id))", "2"))")
         print("    \(o.summary)\(o.note.isEmpty ? "" : " " + style("[\(o.note)]", "2"))")
     }
-    print(style("\nApply one with `rtc tips apply <id>`.", "2"))
+    print(style("\nApply one with `balai tips apply <id>`.", "2"))
 
 case "mcp":
     MCPServer().run()
 
 case "config":
-    let config = RTCConfig.load()
-    if !FileManager.default.fileExists(atPath: RTCConfig.url.path) { config.save() }
-    print(RTCConfig.url.path)
+    let config = BalaiConfig.load()
+    if !FileManager.default.fileExists(atPath: BalaiConfig.url.path) { config.save() }
+    print(BalaiConfig.url.path)
     print(encode(config))
 
 case "help", "--help", "-h":
