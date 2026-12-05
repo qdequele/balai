@@ -7,6 +7,8 @@
 - [ ] `swift build` and `swift run rtc-tests` pass locally ("0 failures")
 - [ ] No `@State`, `@Observable`, `#Preview` or other macros (use `@LocalState`)
 - [ ] Logic is in `RTCCore`, shared by the app, the CLI and the MCP server
+- [ ] Changes users will notice have an entry under "Unreleased" in `CHANGELOG.md` (merging then publishes a release;
+      leave it out and nothing is released)
 
 If this adds or changes anything that deletes, moves or excludes data:
 
