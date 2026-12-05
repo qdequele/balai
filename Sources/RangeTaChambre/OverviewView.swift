@@ -23,6 +23,7 @@ struct OverviewView: View {
                     cpuCard
                     agentsCard
                 }
+                tidiedCard
                 if let scan = model.scan, !scan.projects.isEmpty {
                     breakdown(scan)
                     biggest(scan)
@@ -31,6 +32,7 @@ struct OverviewView: View {
             .padding(20)
         }
         .task {
+            model.refreshTally()  // a scheduled `rtc auto` or an agent may have cleaned meanwhile
             while !Task.isCancelled {
                 await model.refreshStats()
                 try? await Task.sleep(for: .seconds(5))
@@ -114,6 +116,46 @@ struct OverviewView: View {
                       value: agents.isEmpty ? "None running" : "\(agents.count) session\(agents.count == 1 ? "" : "s")",
                       detail: agents.isEmpty ? "Quiet in here." : "\(formatBytes(memory)) of memory with their child processes")
             .onTapGesture { model.section = .agents }
+    }
+
+    /// Everything cleaned so far and the steps on the way: 1 GB, 10 GB, 100 GB, 1 TB...
+    private var tidiedCard: some View {
+        let total = model.tally.totalBytes
+        let next = Milestones.next(total)
+        let reached = Milestones.steps.filter { $0 <= total }.count
+        // The steps reached, the next one and a glimpse of what follows; never fewer than four.
+        let shown = Array(Milestones.steps.prefix(max(4, reached + 2)).suffix(6))
+        let since = model.tally.since.formatted(date: .abbreviated, time: .omitted)
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Tidied so far", systemImage: "trophy").font(.headline)
+                    Spacer()
+                    Text(total > 0 ? "\(model.tally.cleanups) cleanup\(model.tally.cleanups == 1 ? "" : "s") since \(since)" : "Nothing yet")
+                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(formatBytes(total)).font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                    if let next {
+                        Text("\(formatBytes(next - total)) to go before \(Milestones.label(next))").foregroundStyle(.secondary)
+                    } else {
+                        Text("Every step reached. Chapeau.").foregroundStyle(.secondary)
+                    }
+                }
+                Meter(value: Milestones.progress(total), tint: .green)
+                HStack(spacing: 8) {
+                    ForEach(shown, id: \.self) { step in
+                        let done = step <= total
+                        Label(Milestones.label(step), systemImage: done ? "checkmark.seal.fill" : step == next ? "flag" : "circle.dotted")
+                            .font(.caption.weight(done || step == next ? .semibold : .regular))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .foregroundStyle(done ? Color.green : step == next ? Color.primary : Color.secondary)
+                            .background(done ? Color.green.opacity(0.14) : Color.secondary.opacity(0.1), in: Capsule())
+                    }
+                    Spacer()
+                }
+            }
+        }
     }
 
     private func breakdown(_ scan: ScanResult) -> some View {

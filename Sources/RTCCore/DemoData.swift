@@ -224,6 +224,10 @@ public enum DemoData {
                       tip: "9f3c2a17e4b0", worktreePath: nil, result: "ok")]
     }
 
+    public static func tally(now: Date = Date()) -> Tally {
+        Tally(totalBytes: 73_400_000_000, cleanups: 214, since: ago(47, now))
+    }
+
     public static func lastAutoRun(now: Date = Date()) -> JournalEntry {
         JournalEntry(id: "demo-run", date: ago(1, now), kind: .run, repo: "", branch: nil, tip: nil, worktreePath: nil,
                      result: "ok", bytes: 4_200_000_000, note: "3 folders, 1 worktrees, 1 branches, docker prune")

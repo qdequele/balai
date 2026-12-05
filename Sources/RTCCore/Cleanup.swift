@@ -223,14 +223,31 @@ public enum Cleaner {
         }
     }
 
-    public static func clean(_ c: Candidate) -> CleanOutcome {
+    /// Why a folder we own cannot be emptied: something inside belongs to another user, typically
+    /// root after a `sudo` build or install. Returns what it is and the command that removes it.
+    static func foreignOwnerHint(_ path: String) -> String? {
+        let r = Shell.run("/usr/bin/find", [path, "!", "-user", "\(getuid())", "-print", "-quit"], timeout: 60)
+        let found = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !found.isEmpty else { return nil }
+        let owner = (try? FileManager.default.attributesOfItem(atPath: found))?[.ownerAccountName] as? String ?? "another user"
+        let quoted = "'" + found.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "\(Paths.tilde(found)) belongs to \(owner), so it was kept. Remove it with: sudo rm -rf \(quoted)"
+    }
+
+    /// Cleans one candidate and adds what it freed to the running total.
+    public static func clean(_ c: Candidate) -> CleanOutcome { Tally.counting(perform(c)) }
+
+    private static func perform(_ c: Candidate) -> CleanOutcome {
         switch c.kind {
         case .artifact:
             do {
                 try deleteArtifact(c.path)
                 return CleanOutcome(id: c.id, ok: true, freedBytes: c.sizeBytes, message: "deleted")
             } catch {
-                return CleanOutcome(id: c.id, ok: false, freedBytes: 0, message: error.localizedDescription)
+                // A deletion that stops halfway has still emptied most of the folder: report what went.
+                let left = Paths.isRealDirectory(c.path) ? Paths.diskUsage(c.path) : c.sizeBytes
+                return CleanOutcome(id: c.id, ok: false, freedBytes: max(0, c.sizeBytes - left),
+                                    message: foreignOwnerHint(c.path) ?? error.localizedDescription)
             }
         case .worktree:
             let removal = removeWorktree(repo: c.repoPath, path: c.path, prune: c.isPrunable, branch: c.branch)

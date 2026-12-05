@@ -5,6 +5,10 @@ All notable changes to Range ta chambre. Versions follow the `v*` release tags.
 ## [Unreleased]
 
 ### Added
+- "Tidied so far": a running total of everything cleaned by the app, `rtc` and the MCP server, with steps at 1 GB,
+  10 GB, 100 GB, 1 TB and so on up to 1 EB. Shown on the Overview, in the menu bar item and in `rtc status`; passing
+  a step is announced. MCP `dev_env_status` and `clean` report it as `tidied`. The count is kept in
+  `~/.config/range-ta-chambre/tally.json` and starts from what the journal already recorded.
 - Whole projects and Time Machine: each git project is rated `recoverable`, `partly` (with the reasons: uncommitted
   files, unpushed branches, stashes, `.env` or database files) or `local-only`. Recoverable projects can be left out of
   Time Machine from Tips or the Projects screen; À ranger warns when an excluded project gains local-only work.
@@ -23,6 +27,8 @@ All notable changes to Range ta chambre. Versions follow the `v*` release tags.
 - Release builds attach a `SHA256SUMS.txt` and take their notes from this file.
 
 ### Fixed
+- A build folder that cannot be fully deleted because something inside belongs to another user (root, after a `sudo`
+  build) now says which item and gives the command to remove it; what was freed before the stop is reported.
 - `dist`, `build` and similar folders inside a git-ignored parent (vendored code, a downloaded CMS core) are no longer
   proposed for deletion.
 - Nested build folders inside an extra Cargo target directory are reported once, at the top.

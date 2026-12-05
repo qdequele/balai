@@ -85,6 +85,8 @@ final class AppModel: ObservableObject {
     /// Result of "Preview now" in Settings; nil until asked.
     @Published var autoTidyPreview: [Candidate]?
     private var autoTidyLoop: Task<Void, Never>?
+    /// Everything cleaned so far (app, `rtc` and MCP together), and its steps.
+    @Published var tally = Tally()
     /// Selected row of the Projects table.
     @Published var selectedProject: Project.ID?
 
@@ -159,7 +161,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Reloads the running total; returns a line to show when a step was passed since `before`.
+    @discardableResult
+    func refreshTally(since before: Int64? = nil) -> [String] {
+        tally = AppModel.isDemo ? DemoData.tally() : Tally.load()
+        return before.flatMap { Milestones.celebration(from: $0, to: tally.totalBytes) }.map { [$0] } ?? []
+    }
+
     func refreshJournal() {
+        refreshTally()
         if AppModel.isDemo {
             deletedBranches = DemoData.deletedBranches()
             lastAutoRun = DemoData.lastAutoRun()
@@ -195,6 +205,7 @@ final class AppModel: ObservableObject {
     func runAutoTidy() async {
         guard !refusedInDemo("automatic tidying") else { return }
         autoTidyRunning = true
+        let before = Tally.load().totalBytes
         let config = self.config
         let (scan, report) = await background { () -> (ScanResult, AutoTidy.Report) in
             let scan = Scanner(config: config).scan()  // fresh verdicts before acting
@@ -207,10 +218,12 @@ final class AppModel: ObservableObject {
         recompute()
         refreshJournal()
         refreshQuickStats()
+        let step = refreshTally(since: before)
         let done = report.outcomes.filter { $0.1.ok }.count
         guard done > 0 || report.freedBytes > 0 || !report.failures.isEmpty else { return }
         let title = "Rangé automatiquement : \(formatBytes(report.freedBytes)) freed"
         let body = "\(done) item\(done == 1 ? "" : "s") cleaned" + (report.failures.isEmpty ? "." : ", \(report.failures.count) skipped.")
+            + (step.first.map { " " + $0 } ?? "")
         notice = Notice(title: title, details: [body] + report.failures, isError: !report.failures.isEmpty)
         notify(title: title, body: body)
     }
@@ -347,6 +360,7 @@ final class AppModel: ObservableObject {
         guard !items.isEmpty, !refusedInDemo("cleaning") else { return }
         busy.formUnion(items.map(\.id))
         Task {
+            let before = Tally.load().totalBytes
             var freed: Int64 = 0
             var failures: [String] = []
             for item in items {
@@ -356,6 +370,7 @@ final class AppModel: ObservableObject {
                     freed += outcome.freedBytes
                     forget(item)
                 } else {
+                    freed += outcome.freedBytes  // a folder emptied only in part
                     failures.append("\(item.title): \(outcome.message)")
                 }
             }
@@ -367,7 +382,7 @@ final class AppModel: ObservableObject {
                 title: failures.isEmpty
                     ? "C'est rangé ! \(formatBytes(freed)) freed."
                     : "\(cleaned) cleaned (\(formatBytes(freed))), \(failures.count) skipped",
-                details: failures, isError: !failures.isEmpty)
+                details: refreshTally(since: before) + failures, isError: !failures.isEmpty)
             refreshQuickStats()
         }
     }
@@ -392,11 +407,12 @@ final class AppModel: ObservableObject {
         guard !refusedInDemo("removing images") else { return }
         busy.insert("cache:\(cache.id)")
         Task {
+            let before = Tally.load().totalBytes
             let outcome = await background { Caches.removeImages(items, entryID: cache.id) }
             busy.remove("cache:\(cache.id)")
             notice = Notice(
                 title: outcome.ok ? "\(cache.name): \(outcome.message), \(formatBytes(outcome.freedBytes)) freed." : "\(cache.name) was not fully cleaned",
-                details: outcome.ok ? [] : [outcome.message], isError: !outcome.ok)
+                details: refreshTally(since: before) + (outcome.ok ? [] : [outcome.message]), isError: !outcome.ok)
             cachesLoading = false
             refreshCaches()
             refreshQuickStats()
@@ -407,11 +423,12 @@ final class AppModel: ObservableObject {
         guard !refusedInDemo("cleaning caches") else { return }
         busy.insert("cache:\(cache.id)")
         Task {
+            let before = Tally.load().totalBytes
             let outcome = await background { Caches.clean(cache) }
             busy.remove("cache:\(cache.id)")
             notice = Notice(
                 title: outcome.ok ? "\(cache.name): \(formatBytes(outcome.freedBytes)) freed." : "\(cache.name) was not cleaned",
-                details: outcome.ok ? [] : [outcome.message], isError: !outcome.ok)
+                details: refreshTally(since: before) + (outcome.ok ? [] : [outcome.message]), isError: !outcome.ok)
             cachesLoading = false
             refreshCaches()
             refreshQuickStats()

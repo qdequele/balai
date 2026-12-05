@@ -84,6 +84,9 @@ struct MenuBarContent: View {
         if let scan = model.scan {
             Text("Scanned \(relativeAge(scan.date))")
         }
+        if model.tally.totalBytes > 0 {
+            Text("\(formatBytes(model.tally.totalBytes)) tidied so far")
+        }
         Divider()
         Button("Open Range ta chambre") {
             openWindow(id: "main")
