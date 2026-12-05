@@ -11,6 +11,7 @@
 | `scripts/bundle.sh` | Builds and ad-hoc signs `build/Range ta chambre.app`. |
 | `scripts/make-dmg.sh` | Disk image (app + Applications link) with `hdiutil`, verified mounted read-only. |
 | `scripts/make-icon.swift`, `scripts/make-appcast.sh` | App icon, Sparkle appcast for releases. |
+| `scripts/changelog.sh` | Next version from the "Unreleased" entries, stamping a release, release notes. |
 
 ## Build and test
 
@@ -88,13 +89,32 @@ gh secret set SPARKLE_PRIVATE_KEY --repo qdequele/range-ta-chambre < sparkle-pri
 rm -P sparkle-private.key                                   # keep a backup somewhere safe first
 ```
 
-### Cutting a release
+### Releases are automatic
 
-1. Move the "Unreleased" entries of `CHANGELOG.md` under a new `## [X.Y.Z]` heading and commit.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`
+Every push to `main` whose `CHANGELOG.md` has entries under "Unreleased" is released by CI, in the same run that
+builds it:
 
-The tag build refuses to run without `sparkle-public-key.txt` and the `SPARKLE_PRIVATE_KEY` secret. It bundles a
-universal app (short version from the tag, build number from the run number, which is what Sparkle compares), signs
+1. **Version.** `scripts/changelog.sh next` picks it from the entries: a minor bump when there is an `Added`,
+   `Changed`, `Removed` or `Deprecated` section, a patch bump otherwise (only `Fixed` or `Security`).
+2. **Build**, with that version, signed for Sparkle.
+3. **Stamp and tag.** The "Unreleased" entries move under `## [X.Y.Z] - <date>`, CI commits that to `main` as
+   "Release vX.Y.Z" and tags it `vX.Y.Z`. That push starts no new run.
+4. **Publish** the GitHub release; installed apps then update themselves.
+
+So to ship a change, add its entry under "Unreleased" in the pull request and merge. A merge without entries
+(documentation, CI, dependency updates) releases nothing. Several merges in a row are released one after the other;
+when `main` has moved on before a run reaches step 3, that run stops there and the run for the newest commit releases
+everything. If publishing fails after the tag was pushed, re-run the failed job: it carries on from the tag.
+
+To choose the version yourself (a major version, say), do step 3 by hand, which releases the same way:
+
+```sh
+scripts/changelog.sh stamp X.Y.Z && git commit -m "Release vX.Y.Z" CHANGELOG.md
+git tag vX.Y.Z && git push origin main vX.Y.Z
+```
+
+The release build refuses to run without `sparkle-public-key.txt` and the `SPARKLE_PRIVATE_KEY` secret. It bundles a
+universal app (short version from the plan, build number from the run number, which is what Sparkle compares), signs
 and verifies the zip, writes `appcast.xml`, and publishes a GitHub release with the disk image, the app zip, the CLI
 tarball, `appcast.xml` and `SHA256SUMS.txt`. Sparkle updates from the zip; the disk image is for first installs. The
 disk image has no arranged window: laying out icons needs Finder automation, which does not run headlessly on CI. The release notes are the CHANGELOG section for that version.

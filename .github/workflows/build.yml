@@ -10,20 +10,60 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request cancels the run in progress (never for tags).
+# A newer push to a pull request cancels the run in progress. Runs on main and on tags can publish
+# a release, so they are never cut short: they run one after the other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether this run publishes a release, and under which version:
+  # - on main, when CHANGELOG.md has entries under "Unreleased": the next version (scripts/changelog.sh next);
+  # - on a v* tag pushed by hand: that version.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      automatic: ${{ steps.plan.outputs.automatic }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Plan
+        id: plan
+        run: |
+          release=false; automatic=false
+          version="0.0.0-dev.${GITHUB_SHA::7}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"; release=true
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            next="$(scripts/changelog.sh next)"
+            if [[ -n "$next" ]]; then version="$next"; release=true; automatic=true; fi
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "release=$release"
+            echo "automatic=$automatic"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$release" == true ]]; then
+            echo "This run releases v$version." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No release: nothing under \"Unreleased\" in CHANGELOG.md, or not on main." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
     name: Build the Mac app
+    needs: plan
     runs-on: macos-26  # Apple silicon; builds a universal (arm64 + x86_64) app
     timeout-minutes: 45
     env:
       RTC_ARCHS: arm64 x86_64
       SPARKLE_VERSION: 2.10.1  # keep in sync with Package.swift
-      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      IS_RELEASE: ${{ needs.plan.outputs.release }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
 
@@ -40,15 +80,7 @@ jobs:
         run: swift run rtc-tests
 
       - name: Version
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="0.0.0-dev.${GITHUB_SHA::7}"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Version $version, build ${{ github.run_number }}"
+        run: echo "Version $VERSION, build ${{ github.run_number }}"
 
       - name: Require update signing (releases only)
         if: env.IS_RELEASE == 'true'
@@ -66,7 +98,7 @@ jobs:
 
       - name: Bundle
         env:
-          RTC_VERSION: ${{ steps.version.outputs.version }}
+          RTC_VERSION: ${{ env.VERSION }}
           RTC_BUILD: ${{ github.run_number }}
         run: scripts/bundle.sh
 
@@ -89,7 +121,7 @@ jobs:
 
       - name: Disk image
         env:
-          RTC_VERSION: ${{ steps.version.outputs.version }}
+          RTC_VERSION: ${{ env.VERSION }}
         run: |
           scripts/make-dmg.sh
           mv build/Range-ta-chambre-*.dmg dist/
@@ -109,8 +141,8 @@ jobs:
           ATTRIBUTES="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN" --ed-key-file - "$ZIP")"
           SIGNATURE="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN" --ed-key-file - -p "$ZIP")"
           printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN" --ed-key-file - --verify "$ZIP" "$SIGNATURE"
-          scripts/make-appcast.sh "${{ steps.version.outputs.version }}" "${{ github.run_number }}" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Range-ta-chambre-macos-universal.zip" \
+          scripts/make-appcast.sh "$VERSION" "${{ github.run_number }}" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Range-ta-chambre-macos-universal.zip" \
             "$ATTRIBUTES" dist/appcast.xml
           cat dist/appcast.xml
 
@@ -145,34 +177,62 @@ jobs:
 
   release:
     name: Publish the release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          sparse-checkout: CHANGELOG.md
-          sparse-checkout-cone-mode: false
+      # Automatic releases: move the "Unreleased" entries under the new version, commit that to main and tag it.
+      # A push made with the workflow's token starts no new run, so this cannot loop.
+      - name: Stamp the changelog and tag
+        id: tag
+        if: needs.plan.outputs.automatic == 'true'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "::error::$TAG is already released."
+              exit 1
+            fi
+            # A previous attempt pushed the tag and stopped before publishing: carry on from the tag.
+            git fetch --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            git checkout "$TAG" -- CHANGELOG.md
+            exit 0
+          fi
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::notice::main moved on since this build started; the run for the newer commit releases $TAG or its successor."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          scripts/changelog.sh stamp "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Release $TAG" CHANGELOG.md
+          git tag "$TAG"
+          # Both or neither: if main moved in the meantime, nothing is pushed and the newer run takes over.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
       - uses: actions/download-artifact@v8
+        if: steps.tag.outputs.skip != 'true'
         with:
           path: dist
           merge-multiple: true
       - name: Checksums
+        if: steps.tag.outputs.skip != 'true'
         run: |
           (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt")
           mv "$RUNNER_TEMP/SHA256SUMS.txt" dist/
           cat dist/SHA256SUMS.txt
       - name: Release notes
+        if: steps.tag.outputs.skip != 'true'
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="$VERSION"
           # The CHANGELOG section for this version, up to the next heading or the link list.
-          awk -v v="$version" '
-            $0 ~ "^## \\[" v "\\]" { on = 1; next }
-            on && /^## \[/ { exit }
-            on && /^\[[^]]+\]: / { exit }
-            on { print }' CHANGELOG.md > notes.md
+          scripts/changelog.sh notes "$version" > notes.md
           grep -q '[^[:space:]]' notes.md || echo "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/main/CHANGELOG.md)." > notes.md
           cat >> notes.md <<EOF
 
@@ -188,9 +248,9 @@ jobs:
           EOF
           cat notes.md
       - name: Create the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.tag.outputs.skip != 'true'
         run: |
           ls -l dist
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --title "Range ta chambre $GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$TAG" dist/* --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --title "Range ta chambre $TAG" --notes-file notes.md
+          echo "Released [$TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
