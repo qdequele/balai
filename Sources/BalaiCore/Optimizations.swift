@@ -191,8 +191,9 @@ public enum Optimizations {
             list.append(Optimization(
                 id: "cargo-shared-target", title: "One Cargo target directory for every worktree",
                 summary: "Set `build.target-dir` so worktrees and clones stop rebuilding and storing the same crates.",
-                detail: "Each agent worktree of a Rust project otherwise grows its own multi-gigabyte `target/`. Trade-offs: concurrent builds wait on one lock, and scripts that expect `./target/...` need `CARGO_TARGET_DIR` or `cargo metadata`.",
-                state: target != nil ? .applied : .available, note: target.map { "target-dir = \($0)" } ?? "",
+                detail: "Each agent worktree of a Rust project otherwise grows its own multi-gigabyte `target/`. Trade-offs: concurrent builds wait on one lock, and scripts that expect `./target/...` need `CARGO_TARGET_DIR` or `cargo metadata`. Cargo never garbage-collects that directory, so it keeps growing (hundreds of GB is common): Balai lists it under Caches > Rust, where the `incremental` part can be cleaned safely.",
+                state: target != nil ? .applied : .available,
+                note: target.map { "target-dir = \($0). Grows without limit: see Caches > Rust." } ?? "",
                 actionLabel: "Set to ~/.cache/cargo-target"))
 
             let wrapper = TomlLite.value(section: "build", key: "rustc-wrapper", in: config)

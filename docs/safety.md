@@ -67,6 +67,10 @@ can.
 
 - Caches are cleaned with their own tool when there is one (`npm cache clean`, `brew cleanup`, `uv cache clean`, ...).
   Informational entries (toolchains, Ollama models, agent histories) are never cleaned from here.
+- The shared Cargo target directory (`CARGO_TARGET_DIR` or `build.target-dir`) is only offered when it is an existing
+  absolute directory that is neither `/` nor your home folder. "Cargo target: incremental" empties only each profile's
+  `incremental/` folder; "Cargo target dir (shared)" is rated careful and empties the whole directory (the directory
+  itself stays), so every project rebuilds from scratch. Both only act on paths Balai resolves itself, never on caller-provided ones.
 - Docker volumes are never touched; stopped containers and the build cache use Docker's own prune commands.
 - Removing images ("Docker images", every image no container uses; "Older Docker builds", images superseded by a
   newer build of the same Compose service plus untagged leftovers) takes **two confirmations**. The second is a sheet

@@ -36,6 +36,44 @@ public enum Caches {
             let r = Shell.run("pnpm", ["store", "path"], timeout: 8)
             if r.ok, r.trimmed.hasPrefix("/") { pnpmStore = r.trimmed }
         }
+        var list = baseDefinitions(h: h, lib: lib, pnpmStore: pnpmStore)
+        if let target = cargoTargetDir() {
+            let tilde = Paths.tilde(target)
+            let profiles = ((try? FileManager.default.contentsOfDirectory(atPath: target)) ?? [])
+                .map { "\(target)/\($0)/incremental" }
+                .filter { Paths.isRealDirectory($0) }
+            if let i = list.firstIndex(where: { $0.id == "sccache" }) {
+                list.insert(e("cargo-target-incremental", "Cargo target: incremental", "Rust",
+                              "Incremental-compilation state in the shared target dir (\(tilde)). Only speeds up rebuilds of crates you are editing.",
+                              .safe, profiles), at: i)
+                list.insert(e("cargo-target", "Cargo target dir (shared)", "Rust",
+                              "Every build artifact of every project and worktree (\(tilde)), never garbage-collected. The next build of each project starts from scratch.",
+                              .careful, [target]), at: i + 1)
+            }
+        }
+        return list
+    }
+
+    /// The shared Cargo target directory, from `CARGO_TARGET_DIR` or `build.target-dir` in
+    /// `~/.cargo/config.toml`. Nil when each project keeps its own `target/`.
+    static func cargoTargetDir() -> String? {
+        let env = ProcessInfo.processInfo.environment["CARGO_TARGET_DIR"] ?? ""
+        let config = (try? String(contentsOfFile: "\(Paths.home)/.cargo/config.toml", encoding: .utf8)) ?? ""
+        return resolveCargoTargetDir(env: env, config: config)
+    }
+
+    static func resolveCargoTargetDir(env: String, config: String) -> String? {
+        var raw = env.isEmpty ? (TomlLite.value(section: "build", key: "target-dir", in: config) ?? "") : env
+        if raw.hasPrefix("~/") { raw = Paths.home + raw.dropFirst(1) }
+        guard raw.hasPrefix("/"), raw != "/", raw != Paths.home, Paths.isRealDirectory(raw) else { return nil }
+        return raw
+    }
+
+    private static func baseDefinitions(h: String, lib: String, pnpmStore: String) -> [CacheEntry] {
+        func e(_ id: String, _ name: String, _ category: String, _ detail: String, _ safety: CacheEntry.Safety,
+               _ paths: [String], _ command: [String]? = nil) -> CacheEntry {
+            CacheEntry(id: id, name: name, category: category, detail: detail, safety: safety, paths: paths, command: command)
+        }
         return [
             // JavaScript
             e("npm", "npm cache", "JavaScript", "Downloaded tarballs. Re-fetched on the next install.", .safe,

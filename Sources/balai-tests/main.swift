@@ -208,6 +208,19 @@ do {  // ParsingTests
         let replaced = TomlLite.setting(section: "build", key: "jobs", rawValue: "8", in: config)
         expect(TomlLite.value(section: "build", key: "jobs", in: replaced) == "8")
     }
+
+    test("cargoSharedTargetDir") {
+        let dir = Paths.cacheDir + "/test-target-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let config = "[build]\ntarget-dir = \"\(dir)\"\n"
+        expect(Caches.resolveCargoTargetDir(env: "", config: config) == dir)
+        expect(Caches.resolveCargoTargetDir(env: dir, config: "") == dir)
+        expect(Caches.resolveCargoTargetDir(env: "", config: "") == nil)
+        expect(Caches.resolveCargoTargetDir(env: "/", config: "") == nil)
+        expect(Caches.resolveCargoTargetDir(env: Paths.home, config: "") == nil)
+        expect(Caches.resolveCargoTargetDir(env: "relative/target", config: "") == nil)
+    }
 }
 
 do {  // SafetyTests
