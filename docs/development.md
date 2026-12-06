@@ -62,6 +62,7 @@ CI builds on GitHub's `macos-26` image (full Xcode), so code must also compile w
 | Argument | Effect |
 | --- | --- |
 | `--section overview\|tidy\|projects\|caches\|agents\|tips` | Open on that section. |
+| `--project <name>` | Select that project in the Projects table. |
 | `--appearance light\|dark` | Force the appearance. |
 | `--window-size 1280x800` | Resize the main window. |
 | `--demo` (or `BALAI_DEMO=1`) | A fictional machine for screenshots and demos: invented projects under `/Users/demo`, fixed stats, caches, agents and journal. Nothing is read from or written to the disk, Docker or the network, and every action is refused with a notice. |

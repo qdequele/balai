@@ -4,6 +4,31 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+### Added
+- "Clean everything" on the Overview: one button, with a confirmation, for all that is safe plus the dependency and
+  build folders no running process is using. Worktrees that are only "worth a look" and folders in use are left alone.
+
+### Changed
+- The Overview leads with what can be freed, opt-in dependency and build folders included, instead of "0 bytes to tidy
+  up" when only branches are left. "What your projects weigh" counts regenerable folders wherever they live, worktrees
+  included. CPU load is shown against the number of cores, the disk meter turns orange before the limit, and a heavy
+  project opens in Projects with a click.
+- Tidy (formerly "À ranger"): rows read "project · folder" with the full path in the tooltip, folders of a checkout
+  worked in today are tagged "active today", the button says how much it frees, and "Recently deleted" moved to the
+  bottom.
+- Projects: a worktree takes two lines in the side panel so names and tags no longer wrap or collapse, uncommitted
+  files are shown as a count instead of a red dot, and "Exclude from Time Machine" is a regular button.
+- Agents: each session is titled by its folder, sessions keep their place between refreshes, and the process list is
+  grouped by program without repeating the sessions.
+- Setup (formerly "Tips"): what is left to do comes first with one main button each; applied settings fold to a line.
+- Wide windows keep the content in a centred column.
+
+### Fixed
+- Backticks showed as-is in Setup; commands and file names are now set as code.
+- The home folder was written `/Users/<name>` instead of `~`.
+- "1 finished worktrees": counts agree with their nouns.
+- Load figures use the same decimal separator as sizes.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

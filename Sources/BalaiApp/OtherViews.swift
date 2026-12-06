@@ -54,6 +54,7 @@ struct CachesView: View {
                     .background(.bar)
                     .overlay(alignment: .top) { Divider() }
                 }
+                .readableListWidth()
             }
         }
         .onAppear { if !model.cachesLoaded { model.refreshCaches() } }
@@ -188,6 +189,39 @@ struct ImageRemovalSheet: View {
 struct AgentsView: View {
     @EnvironmentObject var model: AppModel
 
+    /// By pid, so a card stays where it is from one refresh to the next.
+    private var sessions: [AgentSession] { model.stats.agents.sorted { $0.pid < $1.pid } }
+
+    struct Program: Identifiable {
+        var name: String
+        var count: Int
+        var cpu: Double
+        var rssBytes: Int64
+        var detail: String
+        var id: String { name }
+    }
+
+    /// One row per program, without the agent sessions listed above: an app's helpers add up.
+    private var programs: [Program] {
+        let sessionPids = Set(model.stats.agents.map(\.pid))
+        var byName: [String: Program] = [:]
+        for p in model.stats.topProcesses where !sessionPids.contains(p.pid) {
+            var g = byName[p.name] ?? Program(name: p.name, count: 0, cpu: 0, rssBytes: 0, detail: "")
+            g.count += 1
+            g.cpu += p.cpu
+            g.rssBytes += p.rssBytes
+            g.detail += (g.detail.isEmpty ? "" : "\n") + "pid \(p.pid): \(p.args.prefix(200))"
+            byName[p.name] = g
+        }
+        return byName.values.sorted { a, b in a.rssBytes != b.rssBytes ? a.rssBytes > b.rssBytes : a.name < b.name }
+    }
+
+    /// The folder is what tells two sessions of the same agent apart.
+    private func place(_ session: AgentSession) -> String {
+        guard let cwd = session.cwd else { return "Unknown folder" }
+        return cwd == Paths.home ? "Home folder" : (cwd as NSString).lastPathComponent
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -196,14 +230,18 @@ struct AgentsView: View {
                 if model.stats.agents.isEmpty {
                     Card { Text("No coding agent is running. Quiet in here.").foregroundStyle(.secondary) }
                 } else {
-                    ForEach(model.stats.agents) { session in
+                    ForEach(sessions) { session in
                         Card {
                             HStack(spacing: 14) {
                                 Image(systemName: "cpu").font(.title2).foregroundStyle(.tint)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(session.agent).fontWeight(.medium)
-                                        if let launcher = session.launcher { Badge(text: launcher, color: .secondary) }
+                                        Text(place(session)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                                        Badge(text: session.agent, color: .blue)
+                                        if let launcher = session.launcher {
+                                            Badge(text: "from \(launcher)", color: .secondary)
+                                                .help("The app or tool that started this session")
+                                        }
                                     }
                                     Text(session.cwd.map(Paths.tilde) ?? "unknown folder")
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
@@ -214,33 +252,43 @@ struct AgentsView: View {
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(formatBytes(session.rssBytes)).monospacedDigit().fontWeight(.medium)
-                                    Text(String(format: "%.0f%% CPU", session.cpu)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                                    Text("\(formatNumber(session.cpu, decimals: 0))% CPU").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                                 }
+                            }
+                        }
+                        .contextMenu {
+                            if let cwd = session.cwd {
+                                Button("Reveal in Finder") { reveal(cwd) }
+                                Button("Copy Path") { copyToClipboard(cwd) }
                             }
                         }
                     }
                 }
-                SectionTitle("Heaviest processes")
+                SectionTitle("Other heavy programs")
                 Card {
                     VStack(spacing: 6) {
-                        ForEach(model.stats.topProcesses) { p in
+                        ForEach(programs) { p in
                             HStack {
-                                Text(p.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                Text("pid \(p.pid)").font(.caption).foregroundStyle(.tertiary).monospacedDigit()
-                                Text(String(format: "%.0f%%", p.cpu)).monospacedDigit().foregroundStyle(.secondary)
+                                Text(p.name).lineLimit(1)
+                                if p.count > 1 {
+                                    Text("\(p.count) processes").font(.caption).foregroundStyle(.tertiary)
+                                }
+                                Spacer()
+                                Text("\(formatNumber(p.cpu, decimals: 0))%").monospacedDigit().foregroundStyle(.secondary)
                                     .frame(width: 50, alignment: .trailing)
                                 Text(formatBytes(p.rssBytes)).monospacedDigit().frame(width: 90, alignment: .trailing)
                             }
                             .font(.callout)
-                            .help(p.args)
+                            .help(p.detail)
                         }
                     }
                 }
-                Text("Memory is resident size, summed over each agent's child processes (language servers, builds, test runners).")
+                Text("Memory is resident size. A session sums its child processes (language servers, builds, test runners); a program sums its processes among the 15 heaviest on the machine.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(20)
         }
+        .readableWidth()
         .task {
             while !Task.isCancelled {
                 await model.refreshStats()
@@ -255,15 +303,24 @@ struct AgentsView: View {
 struct TipsView: View {
     @EnvironmentObject var model: AppModel
 
+    /// What is left to do first; what is already applied last, folded.
+    private var ordered: [Optimization] {
+        let rank: [Optimization.State: Int] = [.available: 0, .info: 1, .unavailable: 2, .applied: 3]
+        return model.tips.enumerated()
+            .sorted { (rank[$0.element.state] ?? 4, $0.offset) < (rank[$1.element.state] ?? 4, $1.offset) }
+            .map(\.element)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Settings that keep coding agents from eating the machine. Each one changes a single config file, and only when you click.")
                     .foregroundStyle(.secondary)
-                ForEach(model.tips) { TipCard(tip: $0) }
+                ForEach(ordered) { TipCard(tip: $0) }
             }
             .padding(20)
         }
+        .readableWidth()
         .task { await model.refreshTips() }
         .sheet(isPresented: $model.showBackupSheet) { BackupSheet().environmentObject(model) }
     }
@@ -371,54 +428,84 @@ struct TipCard: View {
     let tip: Optimization
     @LocalState private var showSnippet = false
     @LocalState private var copied = false
+    /// An applied tip folds to its title; nil until the user says otherwise.
+    @LocalState private var expandedByUser: Bool?
+
+    private var expanded: Bool { expandedByUser ?? (tip.state != .applied) }
 
     private var badge: (String, Color) {
         switch tip.state {
         case .applied: return ("applied", .green)
-        case .available: return ("available", .blue)
+        case .available: return ("to do", .blue)
         case .unavailable: return ("unavailable", .secondary)
-        case .info: return ("tip", .teal)
+        case .info: return ("manual", .teal)
         }
+    }
+
+    @ViewBuilder private var action: some View {
+        if model.busy.contains("tip:\(tip.id)") {
+            ProgressView().controlSize(.small)
+        } else if tip.id == "tm-projects", let label = tip.actionLabel {
+            if tip.state == .available {
+                Button(label) { model.showBackupSheet = true }.buttonStyle(.borderedProminent)
+            } else {
+                Button(label) { model.showBackupSheet = true }
+            }
+        } else if tip.state == .available, let label = tip.actionLabel {
+            // The one thing to do on a pending tip.
+            Button(label) { model.apply(tip) }.buttonStyle(.borderedProminent)
+        } else if tip.state == .applied, let label = tip.removeLabel {
+            if expanded { Button(label) { model.apply(tip, remove: true) } }
+        } else if tip.state == .info, let snippet = tip.snippet {
+            Button(copied ? "Copied" : "Copy snippet") { copy(snippet) }
+        }
+    }
+
+    private func copy(_ snippet: String) {
+        copyToClipboard(snippet)
+        copied = true
     }
 
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(tip.title).font(.headline)
+                    Button { expandedByUser = !expanded } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(expanded ? 90 : 0))
+                            Text(inlineMarkdown(tip.title)).font(.headline)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(expanded ? "Hide the details" : "Show the details")
                     Badge(text: badge.0, color: badge.1)
                     if !tip.note.isEmpty {
-                        Text(tip.note).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(inlineMarkdown(tip.note)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            .help(tip.note)
                     }
                     Spacer()
-                    if model.busy.contains("tip:\(tip.id)") {
-                        ProgressView().controlSize(.small)
-                    } else if tip.id == "tm-projects", let label = tip.actionLabel {
-                        Button(label) { model.showBackupSheet = true }
-                    } else if tip.state == .available, let label = tip.actionLabel {
-                        Button(label) { model.apply(tip) }
-                    } else if tip.state == .applied, let label = tip.removeLabel {
-                        Button(label) { model.apply(tip, remove: true) }
-                    }
+                    action
                 }
-                Text(tip.summary)
-                Text(tip.detail).font(.callout).foregroundStyle(.secondary)
-                if let snippet = tip.snippet {
-                    HStack {
-                        Button(showSnippet ? "Hide snippet" : "Show snippet") { showSnippet.toggle() }
-                        Button(copied ? "Copied" : "Copy") {
-                            copyToClipboard(snippet)
-                            copied = true
+                if expanded {
+                    Text(inlineMarkdown(tip.summary))
+                    Text(inlineMarkdown(tip.detail)).font(.callout).foregroundStyle(.secondary)
+                    if let snippet = tip.snippet {
+                        HStack {
+                            Button(showSnippet ? "Hide snippet" : "Show snippet") { showSnippet.toggle() }
+                            if tip.state != .info { Button(copied ? "Copied" : "Copy") { copy(snippet) } }
                         }
-                    }
-                    .buttonStyle(.link)
-                    if showSnippet {
-                        Text(snippet)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                        .buttonStyle(.link)
+                        if showSnippet {
+                            Text(snippet)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                        }
                     }
                 }
             }

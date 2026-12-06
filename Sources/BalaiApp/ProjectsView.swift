@@ -30,8 +30,8 @@ struct ProjectsView: View {
                        message: model.isScanning ? model.progress : "Run a scan to list your projects.")
         } else {
             HSplitView {
-                // Both minimums fit in the 900 pt minimum window width.
-                table.frame(minWidth: 420)
+                // Both minimums fit in the 900 pt minimum window width, and the table keeps all its columns.
+                table.frame(minWidth: 520)
                 Group {
                     if let project = selectedProject {
                         // A fresh detail per project, so a pending confirmation never carries over.
@@ -41,7 +41,7 @@ struct ProjectsView: View {
                                    message: "See its build folders, worktrees and branches.")
                     }
                 }
-                .frame(minWidth: 320, idealWidth: 380, maxWidth: 520)
+                .frame(minWidth: 360, idealWidth: 420, maxWidth: 560)
             }
             .searchable(text: $search, prompt: "Filter projects")
         }
@@ -54,7 +54,12 @@ struct ProjectsView: View {
                     HStack(spacing: 6) {
                         Text(p.name)
                         if p.dirtyFiles > 0 {
-                            Circle().fill(.red).frame(width: 6, height: 6).help("\(p.dirtyFiles) uncommitted files")
+                            Label("\(p.dirtyFiles)", systemImage: "pencil")
+                                .labelStyle(.titleAndIcon)
+                                .font(.caption2.weight(.medium)).monospacedDigit()
+                                .foregroundStyle(.orange)
+                                .fixedSize()
+                                .help("\(p.dirtyFiles) uncommitted file\(p.dirtyFiles == 1 ? "" : "s") in the main checkout")
                         }
                     }
                     Text(Paths.tilde((p.path as NSString).deletingLastPathComponent))
@@ -68,7 +73,9 @@ struct ProjectsView: View {
             }
             .width(min: 80, ideal: 100)
             TableColumn("Worktrees", value: \.worktreeCount) { p in
-                Text(p.worktrees.isEmpty ? "" : "\(p.worktrees.count)").monospacedDigit()
+                // Same dash as the empty sizes next to it.
+                Text(p.worktrees.isEmpty ? "–" : "\(p.worktrees.count)").monospacedDigit()
+                    .foregroundStyle(p.worktrees.isEmpty ? .tertiary : .primary)
             }
             .width(min: 50, ideal: 70)
             TableColumn("Regenerable", value: \.artifactBytes) { p in SizeText(bytes: p.artifactBytes) }
@@ -182,30 +189,33 @@ struct ProjectDetail: View {
     /// Time Machine state of the whole project, with a toggle.
     private func backupRow(_ b: BackupSafety) -> some View {
         let excluded = model.backupExcluded.contains(project.path)
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: excluded ? "externaldrive.badge.xmark" : "externaldrive.badge.checkmark")
                     .foregroundStyle(.secondary)
                 Badge(text: excluded ? "not in Time Machine" : "backed up", color: excluded ? .purple : .secondary)
                 Badge(text: b.level.label, color: b.level.color)
                 Spacer()
-                if model.busy.contains("backup:\(project.path)") {
-                    ProgressView().controlSize(.small)
-                } else if excluded {
-                    Button("Include in Time Machine") { model.setBackup([project], excluded: false) }
-                        .buttonStyle(.borderless)
-                } else {
-                    Button("Exclude from Time Machine") {
-                        if b.level == .recoverable { model.setBackup([project], excluded: true) } else { confirmingBackupExclusion = true }
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(b.level == .localOnly)
-                    .help(b.level == .localOnly ? "No remote: Time Machine is its only backup" : "Leave the whole project out of backups; it can be cloned again")
-                }
             }
             if !b.reasons.isEmpty {
                 Text(b.reasons.joined(separator: " · "))
                     .font(.caption).foregroundStyle(excluded && b.level != .recoverable ? Color.orange : Color.secondary)
+                    .lineLimit(3).truncationMode(.tail)
+                    .help(b.reasons.joined(separator: "\n"))
+            }
+            // On its own line and bordered: it reads as a button, and never wraps.
+            if model.busy.contains("backup:\(project.path)") {
+                ProgressView().controlSize(.small)
+            } else if excluded {
+                Button("Include in Time Machine") { model.setBackup([project], excluded: false) }
+                    .controlSize(.small)
+            } else {
+                Button("Exclude from Time Machine…") {
+                    if b.level == .recoverable { model.setBackup([project], excluded: true) } else { confirmingBackupExclusion = true }
+                }
+                .controlSize(.small)
+                .disabled(b.level == .localOnly)
+                .help(b.level == .localOnly ? "No remote: Time Machine is its only backup" : "Leave the whole project out of backups; it can be cloned again")
             }
         }
         .confirmationDialog("Exclude \(project.name) from Time Machine?", isPresented: $confirmingBackupExclusion) {
@@ -281,37 +291,43 @@ struct ProjectDetail: View {
             isPrunable: w.verdict == .prunable)
     }
 
+    /// Two lines, so the name keeps the width: name, size and remove; then the state and the dependencies.
     private func worktreeRow(_ w: Worktree) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(w.branch ?? w.name).lineLimit(1).truncationMode(.middle)
-                    Badge(text: w.verdict.label, color: w.verdict.color)
-                    if w.isAgentWorktree { Badge(text: "agent", color: .purple) }
-                }
-                Text([w.reason, "active \(relativeAge(w.lastActivity))"].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            if w.verdict != .prunable, w.artifactBytes > 0 {
-                if w.artifacts.contains(where: { model.busy.contains("artifact:\($0.path)") }) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(w.branch ?? w.name).lineLimit(1).truncationMode(.middle)
+                    .help(w.branch ?? w.name)
+                Spacer(minLength: 8)
+                SizeText(bytes: w.sizeBytes).fixedSize()
+                if model.busy.contains("worktree:\(w.path)") {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button { pendingDeps = [w] } label: {
-                        Label(formatBytes(w.artifactBytes), systemImage: "shippingbox").monospacedDigit()
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Delete its dependency and build folders: \(w.artifacts.map(\.name).joined(separator: ", ")). The worktree stays.")
+                    Button { pendingWorktree = w } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .disabled(!w.verdict.isRemovable)
+                        .help(w.verdict.isRemovable ? "Remove this worktree" : "Not removable: \(w.reason)")
                 }
             }
-            SizeText(bytes: w.sizeBytes)
-            if model.busy.contains("worktree:\(w.path)") {
-                ProgressView().controlSize(.small)
-            } else {
-                Button { pendingWorktree = w } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .disabled(!w.verdict.isRemovable)
-                    .help(w.verdict.isRemovable ? "Remove this worktree" : "Not removable: \(w.reason)")
+            HStack(spacing: 6) {
+                Badge(text: w.verdict.label, color: w.verdict.color)
+                if w.isAgentWorktree { Badge(text: "agent", color: .purple) }
+                Text([w.reason, "active \(relativeAge(w.lastActivity))"].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .help(w.reason)
+                Spacer(minLength: 8)
+                if w.verdict != .prunable, w.artifactBytes > 0 {
+                    if w.artifacts.contains(where: { model.busy.contains("artifact:\($0.path)") }) {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button { pendingDeps = [w] } label: {
+                            Label(formatBytes(w.artifactBytes), systemImage: "shippingbox").monospacedDigit()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .fixedSize()
+                        .help("Delete its dependency and build folders: \(w.artifacts.map(\.name).joined(separator: ", ")). The worktree stays.")
+                    }
+                }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 7)

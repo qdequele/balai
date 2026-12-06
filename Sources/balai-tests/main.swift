@@ -489,6 +489,13 @@ do {  // WorktreeDependencyTests
         expect(Candidates.filter(deps, untouchedDays: 30, now: now).map(\.path) == ["/busy/.next", "/quiet/.venv"])
         // "Select all shown" leaves folders under a running process alone.
         expect(Candidates.selectable(deps).map(\.path) == ["/quiet/.venv", "/quiet/.turbo"])
+        // "Clean everything": what is safe and the folders nothing is using; never "worth a look" or "in use".
+        let safe = Candidate(id: "branch:/quiet#done", kind: .branch, confidence: .safe, title: "done", detail: "",
+                             projectName: "quiet", repoPath: "/quiet", path: "/quiet", branch: "done", sizeBytes: 0)
+        let look = Candidate(id: "worktree:/quiet/old", kind: .worktree, confidence: .review, title: "old", detail: "",
+                             projectName: "quiet", repoPath: "/quiet", path: "/quiet/old", branch: "old", sizeBytes: 900)
+        expect(Candidates.everything(deps + [safe, look]).map(\.id)
+               == ["artifact:/quiet/.venv", "artifact:/quiet/.turbo", "branch:/quiet#done"])
         expect(deps.first { $0.path == "/busy/node_modules" }?.detail.contains("active yesterday") == true)
     }
 

@@ -39,7 +39,7 @@ the lowest layer, so the app, `balai` and the MCP `clean` tool all go through it
 automatic tidy runs and Docker image removals are journaled too.
 
 - `balai undo --list` shows the journal.
-- `balai undo` (or "Recently deleted" > Restore in À ranger) recreates deleted branches at their recorded tip with
+- `balai undo` (or "Recently deleted" > Restore in Tidy) recreates deleted branches at their recorded tip with
   `git branch <name> <sha>`, refusing if a branch with that name exists.
 
 A removed worktree's files cannot be brought back (git refused to remove it if it held uncommitted work); its branch
@@ -62,6 +62,9 @@ can.
   clean". Every other one, in main checkouts and worktrees alike, is listed under "Dependencies and build folders":
   never preselected, filterable by kind and age, and "select all shown" skips folders of a checkout where a process is
   running ("in use"). Deleting them keeps the checkout, its branch and its uncommitted work.
+- "Clean everything" on the Overview takes what is under "Safe to clean" plus the dependency and build folders that are
+  not "in use", after a confirmation that counts what goes and what is left alone. It never takes worktrees that are
+  "Worth a look", folders in use, or machine-wide caches, and it deletes through the same `Cleaner` as the rest.
 
 ## Caches and Docker
 
@@ -91,7 +94,7 @@ can.
     `secrets*`); the reasons are listed;
   - `local-only`: no remote. Never offered.
 - Only `recoverable` projects are preselected. `partly` ones need ticking and a confirmation (`--force` in the CLI).
-  When an excluded project later gains local-only work, À ranger says so, with "Include again".
+  When an excluded project later gains local-only work, Tidy says so, with "Include again".
 - Every exclusion can be undone (Include again, `balai backup include`). No MCP tool changes exclusions.
 
 ## Automatic tidying

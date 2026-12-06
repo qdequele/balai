@@ -111,7 +111,7 @@ public enum Paths {
     }
 
     public static func tilde(_ path: String) -> String {
-        path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+        path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     public static func isRealDirectory(_ path: String) -> Bool {
