@@ -4,6 +4,8 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-06
+
 ### Added
 - "Clean everything" on the Overview: one button, with a confirmation, for all that is safe plus the dependency and
   build folders no running process is using. Worktrees that are only "worth a look" and folders in use are left alone.
