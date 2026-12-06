@@ -11,6 +11,7 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
   every project rebuilds from scratch.
 
 ### Changed
+- The app icon and the menu bar item are the Balai broom instead of the old bed left over from Range ta chambre.
 - The "One Cargo target directory" tip now warns that the shared directory never shrinks by itself and points to
   Caches.
 

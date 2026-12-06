@@ -67,8 +67,24 @@ struct Main: App {
         MenuBarExtra(isInserted: $showMenuBarExtra) {
             MenuBarContent().environmentObject(model)
         } label: {
-            Image(systemName: "bed.double.fill")
+            MenuBarGlyph()
         }
+    }
+}
+
+/// The broom, drawn as a template image so the menu bar tints it. Falls back to a symbol when the
+/// bundled glyph is missing (`swift run`).
+struct MenuBarGlyph: View {
+    private static let glyph: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "balai-glyph", withExtension: "svg"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = true
+        return image
+    }()
+
+    var body: some View {
+        if let glyph = Self.glyph { Image(nsImage: glyph) } else { Image(systemName: "sparkles") }
     }
 }
 

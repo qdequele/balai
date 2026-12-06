@@ -1,8 +1,11 @@
-// Draws the app icon (a bed on a warm gradient) into an .iconset folder.
-// Usage: swift scripts/make-icon.swift <output.iconset>
+// Renders the app icon (assets/balai-icon.svg, a broom on a warm gradient) into an .iconset folder.
+// Usage: swift scripts/make-icon.swift <icon.svg> <output.iconset>
 import AppKit
 
-let output = CommandLine.arguments[1]
+guard CommandLine.arguments.count == 3, let svg = NSImage(contentsOfFile: CommandLine.arguments[1]) else {
+    FileHandle.standardError.write(Data("usage: make-icon.swift <icon.svg> <output.iconset>\n".utf8)); exit(1)
+}
+let output = CommandLine.arguments[2]
 try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
 
 func render(_ pixels: Int) -> Data {
@@ -12,28 +15,8 @@ func render(_ pixels: Int) -> Data {
     rep.size = NSSize(width: pixels, height: pixels)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let size = CGFloat(pixels)
-    let inset = size * 0.1
-    let rect = NSRect(x: inset, y: inset, width: size - 2 * inset, height: size - 2 * inset)
-    let shape = NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.225, yRadius: rect.width * 0.225)
-    NSGradient(colors: [
-        NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.26, alpha: 1),
-        NSColor(calibratedRed: 0.93, green: 0.30, blue: 0.36, alpha: 1),
-    ])!.draw(in: shape, angle: -60)
-
-    let config = NSImage.SymbolConfiguration(pointSize: size * 0.42, weight: .semibold)
-        .applying(.init(paletteColors: [.white]))
-    if let symbol = NSImage(systemSymbolName: "bed.double.fill", accessibilityDescription: nil)?
-        .withSymbolConfiguration(config) {
-        let s = symbol.size
-        symbol.draw(in: NSRect(x: (size - s.width) / 2, y: (size - s.height) / 2 - size * 0.02, width: s.width, height: s.height))
-    }
-    if let sparkle = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)?
-        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size * 0.15, weight: .bold)
-            .applying(.init(paletteColors: [.white]))) {
-        let s = sparkle.size
-        sparkle.draw(in: NSRect(x: size * 0.66, y: size * 0.64, width: s.width, height: s.height))
-    }
+    // The SVG already carries the macOS margin (824 px shape on a 1024 px canvas).
+    svg.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }

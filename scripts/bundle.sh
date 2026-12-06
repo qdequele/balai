@@ -64,9 +64,11 @@ ditto "$FRAMEWORK_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.frame
 
 ICONSET="build/AppIcon.iconset"
 rm -rf "$ICONSET"
-swift scripts/make-icon.swift "$ICONSET"
+swift scripts/make-icon.swift assets/balai-icon.svg "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
+# Single-colour glyph for the menu bar (loaded as a template image).
+cp assets/balai-glyph.svg "$APP/Contents/Resources/balai-glyph.svg"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
