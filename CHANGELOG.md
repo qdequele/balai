@@ -4,6 +4,8 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Changed
 - **Range ta chambre is now Balai** (French for "broom"), and the `rtc` command is `balai`. An existing install is
   carried over on first launch: configuration, journal and the "tidied so far" count move to `~/.config/balai` and
