@@ -156,6 +156,12 @@ public enum Candidates {
         }
     }
 
+    /// What "Clean everything" takes: all that is safe, plus every opt-in dependency and build folder that no
+    /// running process is using. Worktrees that are only worth a look stay for a human to decide.
+    public static func everything(_ items: [Candidate]) -> [Candidate] {
+        items.filter { $0.confidence == .safe || ($0.confidence == .dependencies && !$0.inUse) }
+    }
+
     /// What "select all shown" takes: never folders under a running process.
     public static func selectable(_ items: [Candidate]) -> [Candidate] { items.filter { !$0.inUse } }
 }

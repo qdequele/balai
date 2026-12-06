@@ -80,7 +80,7 @@ struct MenuBarContent: View {
         Text("\(formatBytes(model.stats.diskFree)) free on disk")
         Text(model.finished.isEmpty
              ? "C'est propre."
-             : "\(model.finished.count) things to tidy up (\(formatBytes(model.safeBytes)) safe)")
+             : "\(model.finished.count) \(model.finished.count == 1 ? "thing" : "things") to tidy up (\(formatBytes(model.safeBytes)) safe)")
         if let scan = model.scan {
             Text("Scanned \(relativeAge(scan.date))")
         }
@@ -149,9 +149,10 @@ struct ContentView: View {
         }
     }
 
+    /// The count is set apart in brackets, so it does not read as part of the name.
     private func segmentTitle(_ item: SidebarItem) -> String {
         let count = model.finished.count
-        return item == .tidy && count > 0 ? "\(item.shortTitle) \(count)" : item.shortTitle
+        return item == .tidy && count > 0 ? "\(item.shortTitle) (\(count))" : item.shortTitle
     }
 }
 
@@ -171,6 +172,10 @@ struct StatusBar: View {
             if model.isScanning {
                 ProgressView().controlSize(.small).progressViewStyle(.linear).frame(width: 120)
                 Text(model.progress).lineLimit(1).truncationMode(.middle)
+                // Until the scan ends, every figure on screen is the previous one.
+                if let scan = model.scan {
+                    Text("· figures from the scan of \(relativeAge(scan.date))").lineLimit(1)
+                }
             } else if let scan = model.scan {
                 Text("\(scan.projects.count) projects · scanned \(relativeAge(scan.date)) in \(Int(scan.duration)) s")
             } else {
@@ -282,7 +287,7 @@ struct SettingsView: View {
                             .foregroundStyle(rule.take ? Color.secondary : Color.secondary.opacity(0.8))
                             .font(.caption)
                     }
-                    Text("Every git action is journaled; deleted branches can be restored from “À ranger” or with `balai undo`.")
+                    Text("Every git action is journaled; deleted branches can be restored from Tidy or with `balai undo`.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {

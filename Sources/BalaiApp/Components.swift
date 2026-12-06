@@ -50,7 +50,58 @@ struct Badge: View {
             .padding(.vertical, 2)
             .foregroundStyle(color)
             .background(color.opacity(0.14), in: Capsule())
+            // A chip never wraps or squeezes: the text next to it truncates instead.
+            .lineLimit(1)
+            .fixedSize()
     }
+}
+
+enum Layout {
+    /// Past this width, lines get too long to read across: content is centred instead.
+    static let maxContentWidth: CGFloat = 1000
+
+    /// What an inset list is drawn on: its side margins get the same.
+    static let listBackground = Color(nsColor: .textBackgroundColor)
+
+    static func sideMargin(for width: CGFloat) -> CGFloat { max(0, (width - maxContentWidth) / 2) }
+}
+
+/// Hands its content the side margin that keeps it within `Layout.maxContentWidth`.
+/// For scroll views and lists, pass it to `contentMargins`, so the scroll bar stays at the window's edge.
+struct ReadableWidth<Content: View>: View {
+    @ViewBuilder var content: (CGFloat) -> Content
+    var body: some View {
+        GeometryReader { geo in
+            content(Layout.sideMargin(for: geo.size.width))
+        }
+    }
+}
+
+extension View {
+    /// Centres the content of a `ScrollView` in a readable column; the scroll bar stays at the window's edge.
+    func readableWidth() -> some View {
+        ReadableWidth { margin in
+            self.contentMargins(.horizontal, margin, for: .scrollContent)
+        }
+    }
+
+    /// The same for a `List`, which ignores content margins on macOS: the list itself is narrowed.
+    func readableListWidth() -> some View {
+        ReadableWidth { margin in
+            self.padding(.horizontal, margin).background(Layout.listBackground)
+        }
+    }
+}
+
+/// Text from the core (tips, notes) uses backticks for commands and file names: render them as code.
+func inlineMarkdown(_ text: String) -> AttributedString {
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+}
+
+/// A number with the user's decimal separator, like the sizes next to it.
+func formatNumber(_ value: Double, decimals: Int = 2) -> String {
+    value.formatted(.number.precision(.fractionLength(decimals)))
 }
 
 extension Verdict {

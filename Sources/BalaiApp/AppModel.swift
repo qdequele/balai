@@ -9,17 +9,17 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .overview: return "Overview"
-        case .tidy: return "À ranger"
+        case .tidy: return "Tidy"
         case .projects: return "Projects"
         case .caches: return "Caches"
         case .agents: return "Agents"
-        case .tips: return "Optimizations"
+        case .tips: return "Setup"
         }
     }
     /// Compact label for the toolbar's segmented control.
     var shortTitle: String {
         switch self {
-        case .tips: return "Tips"
+        case .tips: return "Setup"
         default: return title
         }
     }
@@ -111,6 +111,10 @@ final class AppModel: ObservableObject {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--section"), i + 1 < args.count, let item = SidebarItem(rawValue: args[i + 1]) {
             section = item
+        }
+        // Debug: `--project <name>` selects that row of the Projects table.
+        if let i = args.firstIndex(of: "--project"), i + 1 < args.count {
+            selectedProject = scan?.projects.first { $0.name == args[i + 1] }?.id
         }
     }
 
@@ -275,6 +279,9 @@ final class AppModel: ObservableObject {
 
     /// Finished work and forgotten folders, without the opt-in worktree dependencies.
     var finished: [Candidate] { candidates.filter { $0.confidence != .dependencies } }
+    /// The opt-in dependency and build folders of checkouts that stay.
+    var dependencyBytes: Int64 { candidates.filter { $0.confidence == .dependencies }.reduce(0) { $0 + $1.sizeBytes } }
+    var everything: [Candidate] { Candidates.everything(candidates) }
     var safeBytes: Int64 { candidates.filter { $0.confidence == .safe }.reduce(0) { $0 + $1.sizeBytes } }
     var selectedBytes: Int64 { candidates.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.sizeBytes } }
     var cleanableCacheBytes: Int64 { caches.filter { $0.safety == .safe }.reduce(0) { $0 + $1.sizeBytes } }

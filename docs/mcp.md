@@ -12,7 +12,7 @@ Claude Code, user scope (use the path of your `balai` binary):
 claude mcp add --scope user balai -- "/Applications/Balai.app/Contents/MacOS/balai" mcp
 ```
 
-The app's Tips screen ("Give coding agents eyes on the machine") runs that command for you. Other clients:
+The app's Setup screen ("Give coding agents eyes on the machine") runs that command for you. Other clients:
 
 ```json
 {

@@ -93,6 +93,20 @@ ${PUBLIC_KEY:+    <key>SUPublicEDKey</key><string>${PUBLIC_KEY}</string>}
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
+# macOS picks the look of the controls (Liquid Glass since macOS 26) from the SDK version recorded in the
+# executable. Some toolchains record the deployment target there instead when building with SwiftPM, and the app
+# then gets the previous look. Record the real SDK version; binaries that already have it are left alone.
+SDK_VERSION="$(xcrun --show-sdk-version 2>/dev/null || true)"
+APP_BIN="$APP/Contents/MacOS/BalaiApp"
+if [ -n "$SDK_VERSION" ] && xcrun --find vtool >/dev/null 2>&1; then
+    RECORDED="$(xcrun vtool -show-build "$APP_BIN" | awk '$1 == "sdk" { print $2; exit }')"
+    if [ "${RECORDED%%.*}" -lt "${SDK_VERSION%%.*}" ] 2>/dev/null; then
+        xcrun vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$APP_BIN.tmp" "$APP_BIN" 2>/dev/null
+        mv "$APP_BIN.tmp" "$APP_BIN"
+        chmod +x "$APP_BIN"
+    fi
+fi
+
 # Installs from when the command was `rtc` have links, MCP registrations and a daily job pointing at
 # Contents/MacOS/rtc: keep that path working.
 ln -s balai "$APP/Contents/MacOS/rtc"

@@ -30,6 +30,10 @@ struct TidyView: View {
     }
 
     var body: some View {
+        ReadableWidth { margin in content(margin: margin) }
+    }
+
+    @ViewBuilder private func content(margin: CGFloat) -> some View {
         if model.candidates.isEmpty && model.deletedBranches.isEmpty && model.lastAutoRun == nil && model.staleExclusions.isEmpty {
             EmptyState(
                 icon: "bed.double.fill",
@@ -80,6 +84,16 @@ struct TidyView: View {
                         header("Worth a look", "Only the worktree folder is removed; the branch and its commits stay.", review)
                     }
                 }
+                if !dependencies.isEmpty {
+                    Section {
+                        if shownDependencies.isEmpty {
+                            Text("No folder matches these filters.").foregroundStyle(.secondary)
+                        }
+                        ForEach(shownDependencies) { CandidateRow(candidate: $0) }
+                    } header: {
+                        dependenciesHeader
+                    }
+                }
                 if !model.deletedBranches.isEmpty || model.lastAutoRun != nil {
                     Section {
                         if let run = model.lastAutoRun {
@@ -99,25 +113,17 @@ struct TidyView: View {
                     } header: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Recently deleted").font(.headline).foregroundStyle(.primary)
-                            Text("Branches deleted by Balai. Restore recreates the branch at its last commit.")
+                            Text("History: branches deleted by Balai. Restore recreates the branch at its last commit.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 4)
                     }
                 }
-                if !dependencies.isEmpty {
-                    Section {
-                        if shownDependencies.isEmpty {
-                            Text("No folder matches these filters.").foregroundStyle(.secondary)
-                        }
-                        ForEach(shownDependencies) { CandidateRow(candidate: $0) }
-                    } header: {
-                        dependenciesHeader
-                    }
-                }
             }
             .listStyle(.inset)
-            .safeAreaInset(edge: .bottom) { footer }
+            .padding(.horizontal, margin)
+            .background(Layout.listBackground)
+            .safeAreaInset(edge: .bottom) { footer(margin: margin) }
             .confirmationDialog(
                 "Clean \(chosen.count) item\(chosen.count == 1 ? "" : "s") (\(formatBytes(model.selectedBytes)))?",
                 isPresented: $confirming
@@ -132,13 +138,15 @@ struct TidyView: View {
     private func header(_ title: String, _ subtitle: String, _ items: [Candidate]) -> some View {
         let ids = Set(items.map(\.id))
         let all = ids.isSubset(of: model.selected)
+        let bytes = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
         return HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline).foregroundStyle(.primary)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(formatBytes(items.reduce(0) { $0 + $1.sizeBytes })).monospacedDigit().foregroundStyle(.secondary)
+            // Branches weigh nothing: no "0 bytes" next to them.
+            if bytes > 0 { Text(formatBytes(bytes)).monospacedDigit().foregroundStyle(.secondary) }
             Button(all ? "Select none" : "Select all") {
                 if all { model.selected.subtract(ids) } else { model.selected.formUnion(ids) }
             }
@@ -193,20 +201,23 @@ struct TidyView: View {
         .padding(.vertical, 4)
     }
 
-    private var footer: some View {
+    private func footer(margin: CGFloat) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(chosen.count) selected").fontWeight(.medium)
-                Text("\(formatBytes(model.selectedBytes)) to free").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(chosen.isEmpty ? "Nothing selected" : "\(chosen.count) selected").fontWeight(.medium)
+                Text(chosen.isEmpty ? "Tick what should go." : "You confirm before anything is deleted.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if !model.busy.isEmpty { ProgressView().controlSize(.small) }
-            Button("Coup de balai !") { confirming = true }
+            // The amount is on the button: what the click frees.
+            Button(model.selectedBytes > 0 ? "Coup de balai · \(formatBytes(model.selectedBytes))" : "Coup de balai !") { confirming = true }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .monospacedDigit()
                 .disabled(chosen.isEmpty || !model.busy.isEmpty)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20 + margin)
         .padding(.vertical, 12)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
@@ -222,8 +233,9 @@ struct RestoreRow: View {
             Image(systemName: "arrow.uturn.backward").foregroundStyle(.secondary).frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\((entry.repo as NSString).lastPathComponent) · \(entry.branch ?? "?")").lineLimit(1).truncationMode(.middle)
-                Text("deleted \(entry.date.formatted(date: .abbreviated, time: .shortened)) at \(entry.tip.map { String($0.prefix(10)) } ?? "?")")
+                Text("deleted \(relativeAge(entry.date)) · \(entry.tip.map { String($0.prefix(7)) } ?? "?")")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .help("Deleted \(entry.date.formatted(date: .abbreviated, time: .shortened)) at commit \(entry.tip ?? "?")")
             }
             Spacer()
             if model.busy.contains("restore:\(entry.id)") {
@@ -250,15 +262,31 @@ struct CandidateRow: View {
 
     private var title: String {
         switch candidate.kind {
-        case .artifact: return candidate.title
+        case .artifact: return "\(candidate.projectName) · \(folder)"
         case .worktree: return "\(candidate.projectName) · \(candidate.title)"
         case .branch: return "\(candidate.projectName) · \(candidate.title)"
         }
     }
 
+    /// The folder as seen from its checkout: `target`, `apps/web/node_modules`. The full path is in the tooltip.
+    private var folder: String {
+        let name = (candidate.path as NSString).lastPathComponent
+        guard candidate.path.hasPrefix(candidate.repoPath + "/") else { return name }
+        var parts = candidate.path.dropFirst(candidate.repoPath.count + 1).split(separator: "/").map(String.init)
+        // Inside a linked worktree kept under the project (`.claude/worktrees/<name>/...`): drop that prefix.
+        if let i = parts.firstIndex(of: "worktrees"), i + 2 < parts.count { parts.removeFirst(i + 2) }
+        return parts.isEmpty ? name : parts.joined(separator: "/")
+    }
+
+    /// Worked in during the last day: someone, or an agent, may be building there right now.
+    private var activeToday: Bool {
+        guard candidate.confidence == .dependencies, let last = candidate.ownerActivity else { return false }
+        return Date().timeIntervalSince(last) < 86400
+    }
+
     private var subtitle: String {
         switch candidate.kind {
-        case .artifact: return candidate.confidence == .dependencies ? "\(candidate.projectName) · \(candidate.detail)" : candidate.detail
+        case .artifact: return candidate.detail
         case .worktree:
             return "Worktree · \(candidate.detail)" + (candidate.deleteBranch ? " · branch deleted too" : " · branch kept")
         case .branch: return "Local branch · \(candidate.detail)"
@@ -267,7 +295,7 @@ struct CandidateRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Toggle("", isOn: Binding(
+            Toggle(title, isOn: Binding(
                 get: { model.selected.contains(candidate.id) },
                 set: { on in
                     if on { model.selected.insert(candidate.id) } else { model.selected.remove(candidate.id) }
@@ -279,10 +307,14 @@ struct CandidateRow: View {
                 Text(title).lineLimit(1).truncationMode(.middle)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
+            .help(Paths.tilde(candidate.path))
             Spacer()
             if candidate.inUse {
                 Badge(text: "in use", color: .orange)
                     .help("A process runs in this checkout: deleting its dependencies can break a running dev server.")
+            } else if activeToday {
+                Badge(text: "active today", color: .orange)
+                    .help("This checkout was worked in today. Deleting the folder forces a reinstall or a full rebuild, maybe in the middle of an agent's work.")
             }
             if model.busy.contains(candidate.id) { ProgressView().controlSize(.small) }
             SizeText(bytes: candidate.sizeBytes)

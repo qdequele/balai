@@ -10,7 +10,7 @@
 development Mac, proves it is safe to remove, and asks before touching anything. It ships with a `balai` command line
 tool and an MCP server, so coding agents can check the machine and clean up after themselves.
 
-![À ranger: what can be tidied, with merged worktrees, stale folders and a recently deleted branch](docs/screenshots/tidy.png)
+![Tidy: what can be tidied, with merged worktrees, stale folders and a recently deleted branch](docs/screenshots/tidy.png)
 
 | Overview | Coding agents | Dark mode |
 | --- | --- | --- |
@@ -63,16 +63,16 @@ scripts/bundle.sh --dmg        # or: also builds build/Balai-<version>.dmg
 Open it and it scans `~/Projects`, `~/Developer`, `~/Code` and similar folders (change them in Settings). Then:
 
 - **Overview**: disk, memory, CPU, agents, how much was tidied so far, and what your projects weigh.
-- **À ranger** ("to tidy"): what can go, in three groups: *Safe to clean*, *Worth a look*, and the opt-in
+- **Tidy**: what can go, in three groups: *Safe to clean*, *Worth a look*, and the opt-in
   *Dependencies and build folders*. Only build folders of idle projects are preselected; you tick the rest.
 - **Projects**: every project with its folders, worktrees and branches, one by one.
-- **Caches**, **Agents**, **Tips**: machine-wide caches, running agent sessions, and settings worth applying.
+- **Caches**, **Agents**, **Setup**: machine-wide caches, running agent sessions, and settings worth applying.
 
 Nothing is deleted without a confirmation that says exactly what will go.
 
 ### The `balai` CLI
 
-The CLI ships inside the app (Tips > "Install the `balai` command" links it into `~/.local/bin`).
+The CLI ships inside the app (Setup > "Install the `balai` command" links it into `~/.local/bin`).
 
 ```sh
 balai status                 # disk, memory, load, agent sessions, warnings, total tidied so far
