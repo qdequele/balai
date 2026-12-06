@@ -4,6 +4,16 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+### Added
+- Caches shows the shared Cargo target directory (`build.target-dir` or `CARGO_TARGET_DIR`), which used to be invisible
+  once every project and worktree built into it and often reached hundreds of GB. "Cargo target: incremental" (safe)
+  empties each profile's `incremental/` folder; "Cargo target dir (shared)" (careful) empties the whole directory, so
+  every project rebuilds from scratch.
+
+### Changed
+- The "One Cargo target directory" tip now warns that the shared directory never shrinks by itself and points to
+  Caches.
+
 ## [0.4.0] - 2026-12-06
 
 ### Changed
