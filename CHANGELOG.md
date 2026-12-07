@@ -11,6 +11,7 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
   beside the "Clean everything" button, and disk, memory, CPU and agents are now rows.
 - Tidy lists items with an icon per kind. The selection and its "Coup de balai" button float at the bottom.
 - Free disk space and the last scan are now at the bottom of the sidebar, in place of the status bar.
+- A new app icon: a straw broom sweeping, on a dark tile.
 
 ## [0.6.0] - 2026-12-06
 
