@@ -36,6 +36,12 @@ public struct Candidate: Codable, Identifiable, Hashable {
     public var inUse = false
     /// "main checkout" or "worktree <branch>".
     public var owner: String?
+    /// Commit the branch (and the worktree's HEAD) pointed to when the scan proposed this item.
+    /// Checked again right before cleaning: new commits since the scan mean it is no longer what was proposed.
+    public var tip: String?
+    /// The checkout this item belongs to or is (a worktree, or the checkout that owns a folder):
+    /// where a process started since the scan makes cleaning unsafe.
+    public var ownerPath: String?
 
     public init(id: String, kind: Kind, confidence: Confidence, title: String, detail: String,
                 projectName: String, repoPath: String, path: String, branch: String?, sizeBytes: Int64,
@@ -61,39 +67,56 @@ public enum Candidates {
                 case .active, .dirty, .locked: continue
                 }
                 removedWorktrees.insert(w.path)
-                result.append(Candidate(
-                    id: "worktree:\(w.path)", kind: .worktree, confidence: confidence,
-                    title: w.branch ?? w.name, detail: w.reason, projectName: p.name,
-                    repoPath: p.path, path: w.path, branch: w.branch, sizeBytes: w.sizeBytes,
-                    deleteBranch: w.verdict == .done && w.branch != nil,
-                    forceDeleteBranch: w.branchFullyMerged, isPrunable: w.verdict == .prunable))
+                result.append(worktree(w, of: p, confidence: confidence))
             }
             for b in p.branches where b.verdict == .done && b.worktreePath == nil {
-                result.append(Candidate(
-                    id: "branch:\(p.path)#\(b.name)", kind: .branch, confidence: .safe,
-                    title: b.name, detail: b.reason, projectName: p.name, repoPath: p.path,
-                    path: p.path, branch: b.name, sizeBytes: 0,
-                    deleteBranch: true, forceDeleteBranch: b.branchFullyMerged))
+                result.append(branch(b, of: p))
             }
-            func add(_ artifacts: [Artifact], last: Date?) {
+            func add(_ artifacts: [Artifact], last: Date?, owner: String) {
                 for a in artifacts where a.sizeBytes > 0 {
-                    result.append(Candidate(
+                    var c = Candidate(
                         id: "artifact:\(a.path)", kind: .artifact, confidence: .safe,
                         title: Paths.tilde(a.path),
                         detail: "\(a.kind.label), project untouched since \(relativeAge(last, now: now))",
-                        projectName: p.name, repoPath: p.path, path: a.path, branch: nil, sizeBytes: a.sizeBytes))
+                        projectName: p.name, repoPath: p.path, path: a.path, branch: nil, sizeBytes: a.sizeBytes)
+                    c.ownerPath = owner; c.ownerActivity = last
+                    result.append(c)
                 }
             }
-            if p.isStale(days: config.staleDays, now: now) { add(p.artifacts, last: p.lastActivity) }
+            if p.isStale(days: config.staleDays, now: now) { add(p.artifacts, last: p.lastActivity, owner: p.path) }
             for w in p.worktrees where !removedWorktrees.contains(w.path) {
                 if let last = w.lastActivity, now.timeIntervalSince(last) > Double(config.staleDays) * 86400 {
-                    add(w.artifacts, last: last)
+                    add(w.artifacts, last: last, owner: w.path)
                 }
             }
         }
         let listed = Set(result.map(\.id))
         result += dependencies(scan, now: now).filter { !listed.contains($0.id) }
         return result.sorted { $0.sizeBytes > $1.sizeBytes }
+    }
+
+    /// Removing this worktree (and its branch when the work is done), with what the scan saw.
+    public static func worktree(_ w: Worktree, of p: Project, confidence: Candidate.Confidence) -> Candidate {
+        var c = Candidate(
+            id: "worktree:\(w.path)", kind: .worktree, confidence: confidence,
+            title: w.branch ?? w.name, detail: w.reason, projectName: p.name,
+            repoPath: p.path, path: w.path, branch: w.branch, sizeBytes: w.sizeBytes,
+            deleteBranch: w.verdict == .done && w.branch != nil,
+            forceDeleteBranch: w.branchFullyMerged, isPrunable: w.verdict == .prunable)
+        c.tip = w.head.isEmpty ? nil : w.head
+        c.ownerPath = w.path; c.ownerActivity = w.lastActivity
+        return c
+    }
+
+    /// Deleting this local branch, with the commit the scan saw.
+    public static func branch(_ b: BranchInfo, of p: Project) -> Candidate {
+        var c = Candidate(
+            id: "branch:\(p.path)#\(b.name)", kind: .branch, confidence: .safe,
+            title: b.name, detail: b.reason, projectName: p.name, repoPath: p.path,
+            path: p.path, branch: b.name, sizeBytes: 0,
+            deleteBranch: true, forceDeleteBranch: b.branchFullyMerged)
+        c.tip = b.head.isEmpty ? nil : b.head
+        return c
     }
 
     /// Every dependency and build folder that is not already proposed: main checkouts and
@@ -129,6 +152,7 @@ public enum Candidates {
             projectName: p.name, repoPath: p.path, path: a.path, branch: w.branch, sizeBytes: a.sizeBytes)
         c.artifactKind = a.kind; c.tool = a.tool; c.folderModified = a.modified
         c.ownerActivity = w.lastActivity; c.inUse = w.processInside ?? false; c.owner = "worktree \(w.branch ?? w.name)"
+        c.ownerPath = w.path
         return c
     }
 
@@ -139,6 +163,7 @@ public enum Candidates {
             projectName: p.name, repoPath: p.path, path: a.path, branch: nil, sizeBytes: a.sizeBytes)
         c.artifactKind = a.kind; c.tool = a.tool; c.folderModified = a.modified
         c.ownerActivity = p.lastActivity; c.inUse = p.processInside ?? false; c.owner = "main checkout"
+        c.ownerPath = p.path
         return c
     }
 
@@ -240,8 +265,15 @@ public enum Cleaner {
         return "\(Paths.tilde(found)) belongs to \(owner), so it was kept. Remove it with: sudo rm -rf \(quoted)"
     }
 
-    /// Cleans one candidate and adds what it freed to the running total.
-    public static func clean(_ c: Candidate) -> CleanOutcome { Tally.counting(perform(c)) }
+    /// Cleans one candidate and adds what it freed to the running total. First checks that nothing
+    /// changed since the scan that proposed it (`Recheck`); if something did, nothing is touched.
+    /// Share one `Recheck` across a batch so running processes are listed once, not per item.
+    public static func clean(_ c: Candidate, recheck: Recheck = Recheck()) -> CleanOutcome {
+        if let problem = recheck.problem(with: c) {
+            return CleanOutcome(id: c.id, ok: false, freedBytes: 0, message: "kept, \(problem) since the scan; rescan to see it again")
+        }
+        return Tally.counting(perform(c))
+    }
 
     private static func perform(_ c: Candidate) -> CleanOutcome {
         switch c.kind {
@@ -269,5 +301,84 @@ public enum Cleaner {
             let b = deleteBranch(repo: c.repoPath, name: branch, force: c.forceDeleteBranch)
             return CleanOutcome(id: c.id, ok: b.ok, freedBytes: 0, message: b.message)
         }
+    }
+}
+
+/// What can change between a scan and a clean, checked right before acting: the app may clean from a
+/// scan made hours ago, while a coding agent kept working. Verdicts are not recomputed (that takes the
+/// whole scan); instead anything that moved since the scan sends the item back for a fresh one:
+/// - a worktree or branch whose commit is not the one the scan saw (`git branch -D` would drop the new
+///   commits);
+/// - a worktree worked in since the scan (commit, index, HEAD or reflog newer than the scan saw);
+/// - a process that started inside the worktree, or inside the checkout that owns a folder, when the
+///   scan saw none (deleting `node_modules` under a dev server breaks it).
+/// Items without what the scan saw (`tip`, `ownerPath`, `ownerActivity`) skip that check.
+public final class Recheck {
+    private let listWorkingDirectories: () -> [String]
+    private let maxAge: TimeInterval
+    private var cwds: [String] = []
+    private var listed: Date?
+    private let lock = NSLock()
+
+    /// `maxAge`: how long one listing of the running processes' working directories is reused.
+    public init(maxAge: TimeInterval = 10, workingDirectories: @escaping () -> [String] = SystemStats.allWorkingDirectories) {
+        self.listWorkingDirectories = workingDirectories
+        self.maxAge = maxAge
+    }
+
+    /// Why the candidate must not be cleaned now, or nil when it still is what the scan saw.
+    public func problem(with c: Candidate) -> String? {
+        switch c.kind {
+        case .worktree:
+            guard !c.isPrunable, Paths.isRealDirectory(c.path) else { return nil }  // only git metadata left
+            if hasProcess(inside: c.path) { return "a running process works in it" }
+            if let tip = c.tip, Git.run(["rev-parse", "HEAD"], in: c.path, timeout: 5).trimmed != tip {
+                return "it has new commits"
+            }
+            if let seen = c.ownerActivity, let last = Recheck.worktreeActivity(c.path), last > seen.addingTimeInterval(1) {
+                return "it was worked on"
+            }
+            if c.deleteBranch, let branch = c.branch, let problem = branchMoved(branch, repo: c.repoPath, tip: c.tip) {
+                return problem
+            }
+        case .branch:
+            if let branch = c.branch, let problem = branchMoved(branch, repo: c.repoPath, tip: c.tip) { return problem }
+        case .artifact:
+            if let owner = c.ownerPath, !c.inUse, hasProcess(inside: owner) {
+                return "a running process now works in \(Paths.tilde(owner))"
+            }
+        }
+        return nil
+    }
+
+    private func branchMoved(_ name: String, repo: String, tip: String?) -> String? {
+        guard let tip else { return nil }
+        let now = Git.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(name)"], in: repo, timeout: 5).trimmed
+        // A branch that is gone is reported by the deletion itself.
+        return now.isEmpty || now == tip ? nil : "branch \(name) has new commits"
+    }
+
+    /// A process works in `dir`, outside the linked worktrees nested in it (an agent's worktree under
+    /// `.claude/worktrees/` is not the main checkout), as the scan counts it.
+    func hasProcess(inside dir: String) -> Bool {
+        let inside = workingDirectories().filter { $0 == dir || $0.hasPrefix(dir + "/") }
+        guard !inside.isEmpty else { return false }
+        let nested = Git.parseWorktrees(Git.run(["worktree", "list", "--porcelain"], in: dir, timeout: 5).stdout)
+            .map(\.path).filter { $0.hasPrefix(dir + "/") }
+        return inside.contains { cwd in !nested.contains { cwd == $0 || cwd.hasPrefix($0 + "/") } }
+    }
+
+    private func workingDirectories() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        if let listed, Date().timeIntervalSince(listed) < maxAge { return cwds }
+        cwds = listWorkingDirectories()
+        listed = Date()
+        return cwds
+    }
+
+    /// Last activity of a worktree, as the scan measures it.
+    static func worktreeActivity(_ path: String) -> Date? {
+        let ts = Git.run(["log", "-1", "--format=%ct"], in: path, timeout: 5).trimmed
+        return Scanner.activity(gitDir: Git.gitDir(for: path), commit: TimeInterval(ts).map { Date(timeIntervalSince1970: $0) })
     }
 }

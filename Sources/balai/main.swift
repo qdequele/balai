@@ -146,8 +146,9 @@ case "clean":
         }
     }
     var freed: Int64 = 0
+    let recheck = Recheck()
     for c in candidates {
-        let outcome = Cleaner.clean(c)
+        let outcome = Cleaner.clean(c, recheck: recheck)
         freed += outcome.freedBytes
         print("  \(outcome.ok ? style("ok", "32") : style("skipped", "31"))  \(c.title): \(outcome.message)")
     }

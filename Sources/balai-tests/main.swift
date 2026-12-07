@@ -826,6 +826,74 @@ do {  // TallyTests
     }
 }
 
+do {  // RecheckTests
+    // The app can clean from a scan made hours ago: anything that moved since is kept.
+    test("cleaningKeepsWhatChangedSinceTheScan") {
+        let fm = FileManager.default
+        let root = Paths.cacheDir + "/test-\(UUID().uuidString)"
+        defer { try? fm.removeItem(atPath: root) }
+        let repo = root + "/repo"
+        try fm.createDirectory(atPath: repo + "/node_modules/a", withIntermediateDirectories: true)
+        let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m"]
+        expect(Git.run(["init", "-q", "-b", "main"], in: repo).ok)
+        try "node_modules\n.claude\n".write(toFile: repo + "/.gitignore", atomically: true, encoding: .utf8)
+        _ = Git.run(["add", ".gitignore"], in: repo)
+        expect(Git.run(commit + ["init"], in: repo).ok)
+        let wt = repo + "/.claude/worktrees/feature"
+        expect(Git.run(["worktree", "add", "-q", "-b", "feature", wt], in: repo).ok)
+        expect(Git.run(commit + ["work"], in: wt).ok)
+        expect(Git.run(["checkout", "-q", "main"], in: repo).ok)
+        _ = Git.run(["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", "merge", "feature"], in: repo)
+
+        // What a scan would have proposed.
+        var w = Worktree(path: wt, branch: "feature", head: Git.run(["rev-parse", "HEAD"], in: wt).trimmed)
+        w.verdict = .done; w.branchFullyMerged = true; w.lastActivity = Recheck.worktreeActivity(wt)
+        var p = Project(path: repo, isGit: true)
+        p.processInside = false
+        let removal = Candidates.worktree(w, of: p, confidence: .safe)
+        expect(removal.tip == w.head && removal.ownerPath == wt && removal.deleteBranch)
+        let branch = Candidates.branch(BranchInfo(name: "feature", head: w.head), of: p)
+        let folder = Candidates.dependency(Artifact(path: repo + "/node_modules", kind: .deps, tool: "npm", sizeBytes: 1), mainOf: p)
+        expect(folder.ownerPath == repo && !folder.inUse)
+
+        let idle = Recheck(workingDirectories: { [] })
+        expect(idle.problem(with: removal) == nil && idle.problem(with: branch) == nil && idle.problem(with: folder) == nil)
+
+        // A process started in the worktree: it stays, and so does the branch.
+        let agent = Recheck(workingDirectories: { [wt + "/src"] })
+        expect(agent.problem(with: removal) == "a running process works in it")
+        let refused = Cleaner.clean(removal, recheck: agent)
+        expect(!refused.ok && refused.freedBytes == 0 && refused.message.contains("since the scan"))
+        expect(fm.fileExists(atPath: wt) && Git.run(["show-ref", "--verify", "--quiet", "refs/heads/feature"], in: repo).ok)
+        // An agent in a worktree nested in the checkout does not make the checkout's own folders busy...
+        expect(agent.problem(with: folder) == nil)
+        // ...a process in the checkout itself does, unless it was already there when the folder was picked.
+        let devServer = Recheck(workingDirectories: { [repo] })
+        expect(devServer.problem(with: folder)?.contains("running process") == true)
+        var known = folder; known.inUse = true
+        expect(devServer.problem(with: known) == nil)
+        expect(!Cleaner.clean(folder, recheck: devServer).ok && fm.fileExists(atPath: repo + "/node_modules"))
+
+        // Worked on since the scan (index touched), same commit.
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(120)], ofItemAtPath: Git.gitDir(for: wt) + "/index")
+        expect(idle.problem(with: removal) == "it was worked on")
+
+        // New commits since the scan: `git branch -D` would have dropped them.
+        expect(Git.run(commit + ["more work"], in: wt).ok)
+        expect(idle.problem(with: removal) == "it has new commits")
+        expect(idle.problem(with: branch) == "branch feature has new commits")
+        expect(!Cleaner.clean(branch, recheck: idle).ok)
+        expect(Git.run(["rev-parse", "feature"], in: repo).trimmed == Git.run(["rev-parse", "HEAD"], in: wt).trimmed)
+
+        // A fresh look at the same worktree cleans it.
+        w.head = Git.run(["rev-parse", "HEAD"], in: wt).trimmed; w.lastActivity = Recheck.worktreeActivity(wt)
+        let fresh = Candidates.worktree(w, of: p, confidence: .safe)
+        expect(Cleaner.clean(fresh, recheck: idle).ok)
+        expect(!fm.fileExists(atPath: wt) && !Git.run(["show-ref", "--verify", "--quiet", "refs/heads/feature"], in: repo).ok)
+        expect(Cleaner.clean(folder, recheck: idle).ok && !fm.fileExists(atPath: repo + "/node_modules"))
+    }
+}
+
 do {  // LegacyTests
     test("oldFoldersMoveWithoutOverwriting") {
         let fm = FileManager.default

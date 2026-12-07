@@ -191,7 +191,7 @@ public final class Scanner {
         return result
     }
 
-    func activity(gitDir: String, commit: Date?) -> Date? {
+    static func activity(gitDir: String, commit: Date?) -> Date? {
         ([commit] + ["index", "HEAD", "logs/HEAD"].map { Paths.mtime(gitDir + "/" + $0) })
             .compactMap { $0 }.max()
     }
@@ -276,7 +276,7 @@ public final class Scanner {
         // Main checkout
         let mainCommit = main?.branch.flatMap { commitDates[$0] ?? nil }
         p.dirtyFiles = Git.dirtyCount(in: path)
-        var latest = activity(gitDir: path + "/.git", commit: mainCommit)
+        var latest = Scanner.activity(gitDir: path + "/.git", commit: mainCommit)
         let linkedPaths = Set(linked.map(\.path))
         p.artifacts = ArtifactRules.find(in: path, isGit: true, excluding: linkedPaths)
 
@@ -292,7 +292,7 @@ public final class Scanner {
                     let ts = Git.run(["log", "-1", "--format=%ct"], in: w.path, timeout: 5).trimmed
                     commit = TimeInterval(ts).map { Date(timeIntervalSince1970: $0) }
                 }
-                wt.lastActivity = activity(gitDir: Git.gitDir(for: w.path), commit: commit)
+                wt.lastActivity = Scanner.activity(gitDir: Git.gitDir(for: w.path), commit: commit)
                 wt.artifacts = ArtifactRules.find(in: w.path, isGit: true, excluding: linkedPaths.subtracting([w.path]))
             }
             let v = verdict(branch: w.branch, head: w.head, dirty: wt.dirtyFiles, locked: w.isLocked,
