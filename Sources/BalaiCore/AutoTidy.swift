@@ -86,17 +86,18 @@ public enum AutoTidy {
             if dockerOn { report.docker = dockerSteps.map { ($0.joined(separator: " "), true, 0, "would run") } }
             return report
         }
+        let recheck = Recheck()
         for c in report.planned {
             let outcome: CleanOutcome
             if c.kind == .artifact {
                 var entry = JournalEntry(id: UUID().uuidString, date: Date(), kind: .folder, repo: c.repoPath,
                                          branch: c.branch, tip: nil, worktreePath: c.path, result: "started", bytes: c.sizeBytes)
                 Journal.append(entry)
-                outcome = Cleaner.clean(c)
+                outcome = Cleaner.clean(c, recheck: recheck)
                 entry.date = Date(); entry.result = outcome.ok ? "ok" : "failed: \(outcome.message)"
                 Journal.append(entry)
             } else {
-                outcome = Cleaner.clean(c)
+                outcome = Cleaner.clean(c, recheck: recheck)
             }
             report.outcomes.append((c, outcome))
         }
