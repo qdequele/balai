@@ -4,6 +4,8 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
 ### Changed
 - A lighter look. Sections are in a sidebar instead of a segmented control, pages open with a serif title, and cards
   are white with a hairline border. Buttons are capsules, with black for the main action.
