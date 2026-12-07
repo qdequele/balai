@@ -4,6 +4,15 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+### Changed
+- A lighter look. Sections are in a sidebar instead of a segmented control, pages open with a serif title, and cards
+  are white with a hairline border. Buttons are capsules, with black for the main action.
+- The Overview leads with what can be freed, as a large figure next to one line per kind of item. "Tidied so far" sits
+  beside the "Clean everything" button, and disk, memory, CPU and agents are now rows.
+- Tidy lists items with an icon per kind. The selection and its "Coup de balai" button float at the bottom.
+- Free disk space and the last scan are now at the bottom of the sidebar, in place of the status bar.
+- A new app icon: a straw broom sweeping, on a dark tile.
+
 ## [0.6.1] - 2026-12-07
 
 ### Fixed

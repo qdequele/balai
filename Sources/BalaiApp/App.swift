@@ -10,18 +10,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = NSAppearance(named: args[i + 1] == "dark" ? .darkAqua : .aqua)
         }
         // Debug: `--window-size 900x560` resizes the main window (layout checks at a given size).
-        if let i = args.firstIndex(of: "--window-size"), i + 1 < args.count {
-            let parts = args[i + 1].split(separator: "x").compactMap { Double($0) }
-            if parts.count == 2 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                    guard let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }) else { return }
-                    window.setFrame(NSRect(x: 80, y: 80, width: parts[0], height: parts[1]), display: true)
-                }
+        if Snapshot.requestedSize != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }) else { return }
+                Snapshot.resize(window)
             }
+        }
+        // Debug: `--snapshot file.png` saves the main window at the screen's full resolution, then quits.
+        // The app draws its own window, so this needs no Screen Recording permission.
+        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
+            Snapshot.save(to: args[i + 1])
         }
         // Needed when the binary is run outside an .app bundle (swift run).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+enum Snapshot {
+    /// `--window-size 1280x720`, if given.
+    static var requestedSize: CGSize? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--window-size"), i + 1 < args.count else { return nil }
+        let parts = args[i + 1].split(separator: "x").compactMap { Double($0) }
+        return parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : nil
+    }
+
+    static func resize(_ window: NSWindow) {
+        guard let size = requestedSize, window.frame.size != size else { return }
+        window.setFrame(NSRect(x: 80, y: 80, width: size.width, height: size.height), display: true)
+    }
+
+    /// Waits for the main window and for the layout to settle, then writes it as a PNG, title bar included.
+    static func save(to path: String, attempts: Int = 40) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
+                  let frame = window.contentView?.superview else {
+                if attempts > 0 { save(to: path, attempts: attempts - 1) } else { NSApp.terminate(nil) }
+                return
+            }
+            resize(window)  // the window may have opened after the launch-time resize
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                guard let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { return }
+                frame.cacheDisplay(in: frame.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                NSApp.terminate(nil)
+            }
+        }
     }
 }
 
@@ -101,97 +136,113 @@ struct MenuBarContent: View {
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
 
-    /// The sections as a non-optional binding for the toolbar's segmented control.
-    private var selection: Binding<SidebarItem> {
-        Binding(get: { model.section ?? .overview }, set: { model.section = $0 })
-    }
-
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Group {
-                    switch model.section ?? .overview {
-                    case .overview: OverviewView()
-                    case .tidy: TidyView()
-                    case .projects: ProjectsView()
-                    case .caches: CachesView()
-                    case .agents: AgentsView()
-                    case .tips: TipsView()
-                    }
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+        } detail: {
+            Group {
+                switch model.section ?? .overview {
+                case .overview: OverviewView()
+                case .tidy: TidyView()
+                case .projects: ProjectsView()
+                case .caches: CachesView()
+                case .agents: AgentsView()
+                case .tips: TipsView()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .safeAreaInset(edge: .top) {
-                    if let notice = model.notice { NoticeBanner(notice: notice) }
-                }
-                Divider()
-                StatusBar()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Style.page)
+            .safeAreaInset(edge: .top) {
+                if let notice = model.notice { NoticeBanner(notice: notice) }
             }
             .navigationTitle("Balai")
             .hidingToolbarTitle()
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("Section", selection: selection) {
-                        ForEach(SidebarItem.allCases) { item in
-                            // The native segmented control shows titles only (it drops SF Symbol images).
-                            Text(segmentTitle(item)).tag(item)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { model.rescan() } label: { Label("Rescan", systemImage: "arrow.clockwise") }
-                        .disabled(model.isScanning)
-                        .help("Scan projects, worktrees and build folders again")
-                }
-            }
         }
-    }
-
-    /// The count is set apart in brackets, so it does not read as part of the name.
-    private func segmentTitle(_ item: SidebarItem) -> String {
-        let count = model.finished.count
-        return item == .tidy && count > 0 ? "\(item.shortTitle) (\(count))" : item.shortTitle
     }
 }
 
 extension View {
-    /// The section picker needs the toolbar's width; the window keeps its title in the Window menu.
+    /// The window keeps its title in the Window menu; the page titles say where you are.
     @ViewBuilder func hidingToolbarTitle() -> some View {
         if #available(macOS 15.0, *) { toolbar(removing: .title) } else { self }
     }
 }
 
-/// Scan state, visible on every section: progress while scanning, otherwise the last scan.
-struct StatusBar: View {
+/// The sections, then this Mac and the state of the last scan at the bottom. Plain rows with a light
+/// grey selection rather than the accent-coloured one of a sidebar list.
+struct Sidebar: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            if model.isScanning {
-                ProgressView().controlSize(.small).progressViewStyle(.linear).frame(width: 120)
-                Text(model.progress).lineLimit(1).truncationMode(.middle)
-                // Until the scan ends, every figure on screen is the previous one.
-                if let scan = model.scan {
-                    Text("· figures from the scan of \(relativeAge(scan.date))").lineLimit(1)
-                }
-            } else if let scan = model.scan {
-                Text("\(scan.projects.count) projects · scanned \(relativeAge(scan.date)) in \(Int(scan.duration)) s")
-            } else {
-                Text("Not scanned yet")
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach([SidebarItem.overview, .tidy, .projects]) { row($0) }
+            Text("This Mac").font(.callout).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.top, 18).padding(.bottom, 4)
+            ForEach([SidebarItem.caches, .agents, .tips]) { row($0) }
             Spacer()
-            if model.autoTidyRunning {
-                ProgressView().controlSize(.small)
-                Text("Tidying automatically…")
-            }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 24)
-        .background(.bar)
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .safeAreaInset(edge: .bottom, spacing: 0) { MachineFooter() }
+    }
+
+    private func row(_ item: SidebarItem) -> some View {
+        let selected = (model.section ?? .overview) == item
+        return Button { model.section = item } label: {
+            HStack(spacing: 10) {
+                Image(systemName: item.icon).frame(width: 20).foregroundStyle(selected ? .primary : .secondary)
+                Text(item.title)
+                Spacer()
+                if item == .tidy, !model.finished.isEmpty {
+                    Text("\(model.finished.count)").foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(selected ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// This Mac: free disk, and the last scan (or its progress), with Rescan and Settings at hand.
+struct MachineFooter: View {
+    @EnvironmentObject var model: AppModel
+
+    private var scanLine: String {
+        if model.isScanning { return model.progress }
+        if model.autoTidyRunning { return "Tidying automatically…" }
+        guard let scan = model.scan else { return "Not scanned yet" }
+        return "\(scan.projects.count) projects · scanned \(relativeAge(scan.date))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Rescan").disabled(model.isScanning)
+                SettingsLink { Image(systemName: "gearshape") }.help("Settings")
+                Spacer()
+                if model.isScanning || model.autoTidyRunning { ProgressView().controlSize(.small) }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            Divider()
+            HStack(spacing: 10) {
+                IconTile(symbol: "laptopcomputer", tint: .primary, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(formatBytes(model.stats.diskFree)) free").font(.callout.weight(.medium)).monospacedDigit()
+                    Text(scanLine).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .help(model.scan.map { "Last scan took \(Int($0.duration)) s" } ?? "")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .padding(.top, 8)
     }
 }
 

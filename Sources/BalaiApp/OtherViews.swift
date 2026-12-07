@@ -48,7 +48,7 @@ struct CachesView: View {
                             .foregroundStyle(.secondary).monospacedDigit()
                         Spacer()
                         if model.cachesLoading { ProgressView().controlSize(.small) }
-                        Button("Refresh") { model.refreshCaches() }.disabled(model.cachesLoading)
+                        Button("Refresh") { model.refreshCaches() }.buttonStyle(.pill).disabled(model.cachesLoading)
                     }
                     .padding(.horizontal, 20).padding(.vertical, 10)
                     .background(.bar)
@@ -88,11 +88,11 @@ struct CachesView: View {
             Spacer()
             SizeText(bytes: entry.sizeBytes)
             if model.busy.contains("cache:\(entry.id)") {
-                ProgressView().controlSize(.small).frame(width: 60)
+                ProgressView().controlSize(.small).frame(width: 76)
             } else {
-                Button("Clean") { pending = entry }
+                Button("Clean") { pending = entry }.buttonStyle(.pill)
                     .disabled(!entry.canClean)
-                    .frame(width: 60)
+                    .frame(width: 76)
                     .help(entry.canClean ? (entry.commandLine ?? "Empties the folder") : "Informational: clean it with its own tool")
             }
         }
@@ -447,13 +447,13 @@ struct TipCard: View {
             ProgressView().controlSize(.small)
         } else if tip.id == "tm-projects", let label = tip.actionLabel {
             if tip.state == .available {
-                Button(label) { model.showBackupSheet = true }.buttonStyle(.borderedProminent)
+                Button(label) { model.showBackupSheet = true }.buttonStyle(.pillProminent)
             } else {
                 Button(label) { model.showBackupSheet = true }
             }
         } else if tip.state == .available, let label = tip.actionLabel {
             // The one thing to do on a pending tip.
-            Button(label) { model.apply(tip) }.buttonStyle(.borderedProminent)
+            Button(label) { model.apply(tip) }.buttonStyle(.pillProminent)
         } else if tip.state == .applied, let label = tip.removeLabel {
             if expanded { Button(label) { model.apply(tip, remove: true) } }
         } else if tip.state == .info, let snippet = tip.snippet {

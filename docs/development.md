@@ -65,14 +65,16 @@ CI builds on GitHub's `macos-26` image (full Xcode), so code must also compile w
 | `--project <name>` | Select that project in the Projects table. |
 | `--appearance light\|dark` | Force the appearance. |
 | `--window-size 1280x800` | Resize the main window. |
+| `--snapshot file.png` | Save the main window at the screen's full resolution (2x on Retina), then quit. The app draws its own window, so no Screen Recording permission is needed. |
 | `--demo` (or `BALAI_DEMO=1`) | A fictional machine for screenshots and demos: invented projects under `/Users/demo`, fixed stats, caches, agents and journal. Nothing is read from or written to the disk, Docker or the network, and every action is refused with a notice. |
 
 Screenshots in `docs/screenshots/` are made with:
 
 ```sh
 BALAI_NO_UPDATES=1 scripts/bundle.sh
-"build/Balai.app/Contents/MacOS/BalaiApp" --demo --section tidy --appearance light --window-size 1280x800
-# then: screencapture -o -l<window id> docs/screenshots/tidy.png
+open -n build/Balai.app --args --demo --section tidy --appearance light --window-size 1280x800 \
+  --snapshot "$PWD/docs/screenshots/tidy.png"
+# If no window shows (a window closed in a previous run stays closed), `open build/Balai.app` brings it back.
 ```
 
 ## Releases and updates

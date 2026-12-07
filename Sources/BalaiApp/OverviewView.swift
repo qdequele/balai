@@ -5,33 +5,49 @@ struct OverviewView: View {
     @EnvironmentObject var model: AppModel
     @LocalState private var confirmingEverything = false
 
-    /// Four cards across the readable column; the 900 pt minimum window still fits them.
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                hero
+            VStack(alignment: .leading, spacing: 28) {
+                PageTitle("Overview", subtitle: subtitle) {
+                    HStack(spacing: 8) {
+                        Button { model.rescan() } label: {
+                            Label(model.isScanning ? "Scanning…" : "Rescan", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.pill)
+                        .disabled(model.isScanning)
+                        .help("Scan projects, worktrees and build folders again")
+                        if model.scan != nil, !model.candidates.isEmpty {
+                            Button { model.section = .tidy } label: { Label("Show me", systemImage: "sparkles") }
+                                .buttonStyle(.pill)
+                        }
+                    }
+                }
                 ForEach(model.stats.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                        .padding(12)
+                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: Style.cardRadius, style: .continuous))
                 }
-                LazyVGrid(columns: columns, spacing: 12) {
-                    diskCard
-                    memoryCard
-                    cpuCard
-                    agentsCard
+                VStack(spacing: 16) {
+                    hero
+                    tidiedCard
                 }
-                tidiedCard
+                VStack(alignment: .leading, spacing: 6) {
+                    GroupHeading("This Mac")
+                    diskRow
+                    memoryRow
+                    cpuRow
+                    agentsRow
+                }
                 if let scan = model.scan, !scan.projects.isEmpty {
-                    breakdown(scan)
                     biggest(scan)
+                    breakdown(scan)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
         }
         .readableWidth()
         .task {
@@ -43,74 +59,85 @@ struct OverviewView: View {
         }
     }
 
-    /// What the hero announces: finished work first, then the opt-in folders that can be rebuilt.
-    private var heroParts: [String] {
-        func counted(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
+    private var subtitle: String {
+        guard let scan = model.scan else { return model.isScanning ? model.progress : "Nothing scanned yet." }
+        return "\(scan.projects.count) projects, scanned \(relativeAge(scan.date))."
+    }
+
+    private var reclaimable: Int64 { model.finished.reduce(Int64(0)) { $0 + $1.sizeBytes } + model.dependencyBytes }
+
+    /// One line per kind of thing that can go, with the colour of its bar, a title and what it means.
+    private var heroRows: [(color: Color, title: String, detail: String)] {
+        func counted(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+        func bytes(_ items: [Candidate]) -> Int64 { items.reduce(0) { $0 + $1.sizeBytes } }
         let finished = model.finished
-        let branches = finished.filter { $0.kind == .branch }.count
-        let worktrees = finished.filter { $0.kind == .worktree }.count
-        let folders = finished.filter { $0.kind == .artifact }.count
-        var parts = [
-            counted(worktrees, "finished worktree", "finished worktrees"),
-            counted(branches, "merged branch", "merged branches"),
-            counted(folders, "forgotten build folder", "forgotten build folders"),
-        ].compactMap { $0 }
-        if model.dependencyBytes > 0 {
-            parts.append("\(formatBytes(model.dependencyBytes)) of dependencies and build folders that can be rebuilt")
+        let worktrees = finished.filter { $0.kind == .worktree && $0.confidence == .safe }
+        let review = finished.filter { $0.kind == .worktree && $0.confidence == .review }
+        let branches = finished.filter { $0.kind == .branch }
+        let folders = finished.filter { $0.kind == .artifact }
+        var rows: [(Color, String, String)] = []
+        if !worktrees.isEmpty {
+            rows.append((.green, counted(worktrees.count, "finished worktree", "finished worktrees"),
+                         "Merged, remote branch gone · \(formatBytes(bytes(worktrees)))"))
         }
-        return parts
+        if !branches.isEmpty {
+            rows.append((.green, counted(branches.count, "merged branch", "merged branches"), "Restorable after deletion"))
+        }
+        if !folders.isEmpty {
+            rows.append((.blue, counted(folders.count, "forgotten build folder", "forgotten build folders"),
+                         "Projects untouched for \(model.config.staleDays) days · \(formatBytes(bytes(folders)))"))
+        }
+        if !review.isEmpty {
+            rows.append((.orange, counted(review.count, "worktree worth a look", "worktrees worth a look"),
+                         "Only the folder goes; the branch stays · \(formatBytes(bytes(review)))"))
+        }
+        if model.dependencyBytes > 0 {
+            rows.append((.purple, "\(formatBytes(model.dependencyBytes)) of dependencies and build output",
+                         "In projects you still use; rebuilt on demand"))
+        }
+        return rows
     }
 
     private var hero: some View {
-        let reclaimable = model.finished.reduce(Int64(0)) { $0 + $1.sizeBytes } + model.dependencyBytes
         let nothing = model.finished.isEmpty && model.dependencyBytes == 0
-        return Card {
-            HStack(spacing: 16) {
-                Image(systemName: nothing ? "bed.double.fill" : "bed.double")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.tint)
-                    .frame(width: 52)
-                VStack(alignment: .leading, spacing: 4) {
-                    if model.scan == nil {
-                        Text("Let's have a look under the bed").font(.title2.weight(.semibold))
-                        Text(model.isScanning ? model.progress : "No scan yet.").foregroundStyle(.secondary)
-                    } else if nothing {
-                        Text("C'est propre.").font(.title2.weight(.semibold))
-                        Text("No finished worktree, no forgotten build folder. Go play outside.")
-                            .foregroundStyle(.secondary)
+        // "4,2 GB" set as a big number over its unit, like a date.
+        let parts = formatBytes(reclaimable).split(separator: " ", maxSplits: 1).map(String.init)
+        return Card(padding: 24) {
+            HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if model.scan == nil || nothing {
+                        Image(systemName: nothing && model.scan != nil ? "bed.double.fill" : "bed.double")
+                            .font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
                     } else {
-                        Text(reclaimable > 0
-                             ? "Up to \(formatBytes(reclaimable)) can be freed"
-                             : "\(model.finished.count) \(model.finished.count == 1 ? "thing" : "things") to tidy up")
-                            .font(.title2.weight(.semibold))
-                        Text(heroParts.joined(separator: " · ")).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if model.scan != nil, !nothing {
-                    if !model.busy.isEmpty { ProgressView().controlSize(.small) }
-                    Button("Show me") { model.section = .tidy }
-                        .controlSize(.large)
-                    if !model.everything.isEmpty {
-                        Button(everythingBytes > 0 ? "Clean everything · \(formatBytes(everythingBytes))" : "Clean everything") {
-                            confirmingEverything = true
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(parts.first ?? "").font(Style.title(46)).monospacedDigit()
+                            Text(parts.count > 1 ? parts[1] : "").font(.title3).foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.extraLarge)
-                        .monospacedDigit()
-                        .disabled(!model.busy.isEmpty || model.isScanning)
-                        .help("Everything safe, plus the dependency and build folders nothing is using. You confirm first.")
+                        Text("can be freed").foregroundStyle(.secondary)
                     }
                 }
+                .frame(width: 170, alignment: .leading)
+                VStack(alignment: .leading, spacing: 16) {
+                    if model.scan == nil {
+                        heroLine(.secondary, "Let's have a look under the bed", model.isScanning ? model.progress : "No scan yet.")
+                    } else if nothing {
+                        heroLine(.green, "C'est propre.", "No finished worktree, no forgotten build folder. Go play outside.")
+                    } else {
+                        ForEach(heroRows, id: \.title) { row in heroLine(row.color, row.title, row.detail) }
+                    }
+                }
+                Spacer(minLength: 0)
             }
         }
-        .confirmationDialog(
-            "Clean \(model.everything.count) item\(model.everything.count == 1 ? "" : "s") (\(formatBytes(everythingBytes)))?",
-            isPresented: $confirmingEverything
-        ) {
-            Button("Coup de balai !", role: .destructive) { model.clean(model.everything) }
-        } message: {
-            Text(everythingMessage)
+    }
+
+    private func heroLine(_ color: Color, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            RoundedRectangle(cornerRadius: 1.5).fill(color.opacity(0.8)).frame(width: 3, height: 38)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.title3).monospacedDigit()
+                Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
         }
     }
 
@@ -142,94 +169,108 @@ struct OverviewView: View {
         return lines.joined(separator: "\n")
     }
 
-    private func metric(_ title: String, icon: String, value: String, detail: String,
-                        meter: Double? = nil, tint: Color = .accentColor) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: 8) {
-                Label(title, systemImage: icon).font(.subheadline).foregroundStyle(.secondary)
-                Text(value).font(.title2.weight(.semibold)).monospacedDigit()
-                // A meter-sized placeholder and two reserved detail lines keep a grid row's cards the same height.
-                if let meter { Meter(value: meter, tint: tint) } else { Color.clear.frame(height: 6) }
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+    private func metric(_ title: String, icon: String, detail: String, value: String,
+                        meter: Double? = nil, tint: Color = .primary) -> some View {
+        ItemRow(title: title, subtitle: detail) {
+            IconTile(symbol: icon, tint: tint == .primary ? .secondary : tint)
+        } trailing: {
+            HStack(spacing: 12) {
+                if let meter { Meter(value: meter, tint: tint == .primary ? Color.primary.opacity(0.55) : tint).frame(width: 90) }
+                Text(value).foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 70, alignment: .trailing)
             }
         }
     }
 
-    private var diskCard: some View {
+    private var diskRow: some View {
         let s = model.stats
         let used = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
         let freeGB = Double(s.diskFree) / 1e9
         let low = freeGB < Double(model.config.minFreeDiskGB)
         // Getting close: under twice the limit, or under a tenth of the disk.
         let tight = freeGB < Double(model.config.minFreeDiskGB) * 2 || used > 0.9
-        return metric("Disk", icon: "internaldrive", value: "\(formatBytes(s.diskFree)) free",
-                      detail: "of \(formatBytes(s.diskTotal)) · \(Int((used * 100).rounded()))% used",
-                      meter: used, tint: low ? .red : tight ? .orange : .accentColor)
+        return metric("Disk", icon: "internaldrive",
+                      detail: "\(formatBytes(s.diskFree)) free of \(formatBytes(s.diskTotal))",
+                      value: "\(Int((used * 100).rounded()))% used", meter: used, tint: low ? .red : tight ? .orange : .primary)
     }
 
-    private var memoryCard: some View {
+    private var memoryRow: some View {
         let s = model.stats
         let ratio = s.memTotal > 0 ? Double(s.memUsed) / Double(s.memTotal) : 0
-        let tint: Color = s.memoryPressure == "normal" ? .accentColor : s.memoryPressure == "warning" ? .orange : .red
-        return metric("Memory", icon: "memorychip", value: "\(formatBytes(s.memUsed)) used",
-                      detail: "of \(formatBytes(s.memTotal)) · pressure \(s.memoryPressure) · swap \(formatBytes(s.swapUsed))",
-                      meter: ratio, tint: tint)
+        let tint: Color = s.memoryPressure == "normal" ? .primary : s.memoryPressure == "warning" ? .orange : .red
+        return metric("Memory", icon: "memorychip",
+                      detail: "\(formatBytes(s.memUsed)) of \(formatBytes(s.memTotal)) · pressure \(s.memoryPressure) · swap \(formatBytes(s.swapUsed))",
+                      value: "\(Int((ratio * 100).rounded()))%", meter: ratio, tint: tint)
     }
 
-    private var cpuCard: some View {
+    private var cpuRow: some View {
         let s = model.stats
         let ratio = s.loadPerCore
-        return metric("CPU load", icon: "speedometer", value: "\(Int((ratio * 100).rounded()))% of \(s.cores) cores",
-                      detail: "load \(formatNumber(s.load1)) · 5 min average \(formatNumber(s.load5))",
-                      meter: min(ratio, 1), tint: ratio > model.config.maxLoadPerCore ? .red : .accentColor)
+        return metric("CPU load", icon: "speedometer",
+                      detail: "load \(formatNumber(s.load1)) on \(s.cores) cores · 5 min average \(formatNumber(s.load5))",
+                      value: "\(Int((ratio * 100).rounded()))%", meter: min(ratio, 1),
+                      tint: ratio > model.config.maxLoadPerCore ? .red : .primary)
     }
 
-    private var agentsCard: some View {
+    private var agentsRow: some View {
         let agents = model.stats.agents
         let memory = agents.reduce(Int64(0)) { $0 + $1.rssBytes }
-        return metric("Coding agents", icon: "cpu",
-                      value: agents.isEmpty ? "None running" : "\(agents.count) session\(agents.count == 1 ? "" : "s")",
-                      detail: agents.isEmpty ? "Quiet in here." : "\(formatBytes(memory)) of memory with their child processes")
-            .onTapGesture { model.section = .agents }
+        return Button { model.section = .agents } label: {
+            metric("Coding agents", icon: "sparkle",
+                   detail: agents.isEmpty ? "Quiet in here." : "\(formatBytes(memory)) of memory with their child processes",
+                   value: agents.isEmpty ? "none" : "\(agents.count) running")
+        }
+        .buttonStyle(.plain)
+        .help("Open Agents")
     }
 
-    /// Everything cleaned so far and the steps on the way: 1 GB, 10 GB, 100 GB, 1 TB...
+    /// Everything cleaned so far and the next step on the way (1 GB, 10 GB, 100 GB, 1 TB...), with the one-click clean.
     private var tidiedCard: some View {
         let total = model.tally.totalBytes
         let next = Milestones.next(total)
-        let reached = Milestones.steps.filter { $0 <= total }.count
-        // The steps reached, the next one and a glimpse of what follows; never fewer than four.
-        let shown = Array(Milestones.steps.prefix(max(4, reached + 2)).suffix(6))
         let since = model.tally.since.formatted(date: .abbreviated, time: .omitted)
-        return Card {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Label("Tidied so far", systemImage: "trophy").font(.headline)
-                    Spacer()
-                    Text(total > 0 ? "\(model.tally.cleanups) cleanup\(model.tally.cleanups == 1 ? "" : "s") since \(since)" : "Nothing yet")
-                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+        let progress = next.map { "\(formatBytes($0 - total)) to go before \(Milestones.label($0))" } ?? "Every step reached. Chapeau."
+        return Card(padding: 0) {
+            HStack(spacing: 20) {
+                ZStack {
+                    LinearGradient(colors: [Color.green.opacity(0.35), Color.mint.opacity(0.15)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "trophy.fill").font(.system(size: 34)).foregroundStyle(.green.opacity(0.85))
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(formatBytes(total)).font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
-                    if let next {
-                        Text("\(formatBytes(next - total)) to go before \(Milestones.label(next))").foregroundStyle(.secondary)
-                    } else {
-                        Text("Every step reached. Chapeau.").foregroundStyle(.secondary)
+                .frame(width: 150)
+                .frame(maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(total > 0 ? "\(formatBytes(total)) tidied so far" : "Nothing tidied yet").font(Style.title(24)).monospacedDigit()
+                    if total > 0 {
+                        Text("\(model.tally.cleanups) cleanup\(model.tally.cleanups == 1 ? "" : "s") since \(since)")
+                            .foregroundStyle(.secondary).monospacedDigit()
                     }
+                    Meter(value: Milestones.progress(total), tint: .green).frame(maxWidth: 280).padding(.top, 4)
+                    Text(progress).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
-                Meter(value: Milestones.progress(total), tint: .green)
-                HStack(spacing: 8) {
-                    ForEach(shown, id: \.self) { step in
-                        let done = step <= total
-                        Label(Milestones.label(step), systemImage: done ? "checkmark.seal.fill" : step == next ? "flag" : "circle.dotted")
-                            .font(.caption.weight(done || step == next ? .semibold : .regular))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .foregroundStyle(done ? Color.green : step == next ? Color.primary : Color.secondary)
-                            .background(done ? Color.green.opacity(0.14) : Color.secondary.opacity(0.1), in: Capsule())
+                .padding(.vertical, 22)
+                Spacer(minLength: 12)
+                if !model.everything.isEmpty {
+                    if !model.busy.isEmpty { ProgressView().controlSize(.small) }
+                    Button(everythingBytes > 0 ? "Clean everything · \(formatBytes(everythingBytes))" : "Clean everything") {
+                        confirmingEverything = true
                     }
-                    Spacer()
+                    .buttonStyle(.pillLarge)
+                    .monospacedDigit()
+                    .disabled(!model.busy.isEmpty || model.isScanning)
+                    .help("Everything safe, plus the dependency and build folders nothing is using. You confirm first.")
                 }
             }
+            .padding(.trailing, 22)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Style.cardRadius, style: .continuous))
+        .fixedSize(horizontal: false, vertical: true)
+        .confirmationDialog(
+            "Clean \(model.everything.count) item\(model.everything.count == 1 ? "" : "s") (\(formatBytes(everythingBytes)))?",
+            isPresented: $confirmingEverything
+        ) {
+            Button("Coup de balai !", role: .destructive) { model.clean(model.everything) }
+        } message: {
+            Text(everythingMessage)
         }
     }
 
@@ -277,37 +318,39 @@ struct OverviewView: View {
     private func biggest(_ scan: ScanResult) -> some View {
         let top = Array(scan.projects.sorted { $0.sizeBytes > $1.sizeBytes }.prefix(6))
         let maxSize = Double(max(top.first?.sizeBytes ?? 1, 1))
-        return Card {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Heaviest projects")
-                ForEach(top) { p in
-                    Button {
-                        model.selectedProject = p.id
-                        model.section = .projects
-                    } label: {
+        return VStack(alignment: .leading, spacing: 6) {
+            GroupHeading("Heaviest projects") {
+                Text("blue: regenerable").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(top) { p in
+                Button {
+                    model.selectedProject = p.id
+                    model.section = .projects
+                } label: {
+                    ItemRow(title: p.name,
+                            subtitle: [p.stacks.prefix(3).joined(separator: ", "),
+                                       p.artifactBytes > 0 ? "\(formatBytes(p.artifactBytes)) regenerable" : "",
+                                       "active \(relativeAge(p.lastActivity))"].filter { !$0.isEmpty }.joined(separator: " · ")) {
+                        IconTile(symbol: p.isGit ? "folder.badge.gearshape" : "folder")
+                    } trailing: {
                         HStack(spacing: 12) {
-                            Text(p.name).lineLimit(1).frame(width: 170, alignment: .leading)
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
                                     Capsule().fill(.quaternary)
-                                    Capsule().fill(Color.secondary.opacity(0.55))
+                                    Capsule().fill(Color.primary.opacity(0.35))
                                         .frame(width: max(4, geo.size.width * Double(p.sizeBytes) / maxSize))
                                     Capsule().fill(.blue)
                                         .frame(width: max(0, geo.size.width * Double(p.artifactBytes) / maxSize))
                                 }
                             }
-                            .frame(height: 6)
-                            Text(formatBytes(p.sizeBytes)).monospacedDigit().frame(width: 80, alignment: .trailing)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            .frame(width: 90, height: 6)
+                            Text(formatBytes(p.sizeBytes)).foregroundStyle(.secondary).monospacedDigit()
+                                .frame(minWidth: 70, alignment: .trailing)
                         }
-                        .font(.callout)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .help("Open \(p.name) in Projects")
                 }
-                Text("Blue is regenerable: dependencies, build output, caches. Grey is everything else.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .help("Open \(p.name) in Projects")
             }
         }
     }
