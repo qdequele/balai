@@ -6,14 +6,167 @@ import SwiftUI
 /// app buildable with the command line tools alone.
 typealias LocalState = SwiftUI.State
 
+/// The look: a white page, serif page titles, white cards with a hairline border and a soft shadow,
+/// rounded icon tiles, capsule buttons and a floating bar for the main action.
+enum Style {
+    /// The page behind the content: white, or near-black in dark mode.
+    static let page = Color(nsColor: .textBackgroundColor)
+    /// Cards and the floating bar: white too in light mode, raised a step in dark mode.
+    static let surface = Color(nsColor: .controlBackgroundColor)
+    static let hairline = Color.primary.opacity(0.09)
+    static let tile = Color.primary.opacity(0.05)
+    static let cardRadius: CGFloat = 16
+
+    static func title(_ size: CGFloat = 30) -> Font { .system(size: size, weight: .regular, design: .serif) }
+}
+
 struct Card<Content: View>: View {
+    var padding: CGFloat = 20
     @ViewBuilder var content: Content
     var body: some View {
         content
-            .padding(16)
+            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.6)))
+            .background(Style.surface, in: RoundedRectangle(cornerRadius: Style.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Style.cardRadius, style: .continuous).strokeBorder(Style.hairline))
+            .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+    }
+}
+
+/// A page's title, set in a serif face, with optional controls on its right.
+struct PageTitle<Trailing: View>: View {
+    var text: String
+    var subtitle: String?
+    @ViewBuilder var trailing: Trailing
+    init(_ text: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.text = text; self.subtitle = subtitle; self.trailing = trailing()
+    }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text).font(Style.title())
+                if let subtitle { Text(subtitle).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            trailing
+        }
+        .padding(.horizontal, 10)
+    }
+}
+
+extension PageTitle where Trailing == EmptyView {
+    init(_ text: String, subtitle: String? = nil) { self.init(text, subtitle: subtitle) { EmptyView() } }
+}
+
+/// A small grey heading over a group of rows ("Safe to clean", "This Mac").
+struct GroupHeading<Trailing: View>: View {
+    var text: String
+    @ViewBuilder var trailing: Trailing
+    init(_ text: String, @ViewBuilder trailing: () -> Trailing) { self.text = text; self.trailing = trailing() }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            Spacer()
+            trailing
+        }
+        .padding(.horizontal, 10)
+    }
+}
+
+extension GroupHeading where Trailing == EmptyView {
+    init(_ text: String) { self.init(text) { EmptyView() } }
+}
+
+/// The rounded square that carries a row's symbol.
+struct IconTile: View {
+    var symbol: String
+    var tint: Color = .secondary
+    var size: CGFloat = 34
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .regular))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(Style.tile, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).strokeBorder(Style.hairline))
+    }
+}
+
+/// A list row: icon tile, a title over a grey subtitle, and what goes on the right.
+struct ItemRow<Leading: View, Trailing: View>: View {
+    var title: String
+    var subtitle: String
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(spacing: 12) {
+            leading
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).lineLimit(1).truncationMode(.middle)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            trailing
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Capsule buttons: `prominent` is filled with the text colour (black in light mode), the others are outlined.
+struct PillButtonStyle: ButtonStyle {
+    var prominent = false
+    var large = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(large ? .body.weight(.medium) : .callout.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, large ? 20 : 14)
+            .padding(.vertical, large ? 10 : 6)
+            .foregroundStyle(prominent ? Style.page : Color.primary)
+            .background {
+                if prominent {
+                    Capsule().fill(Color.primary)
+                } else {
+                    OutlinedCapsule(border: Color.primary.opacity(0.12))
+                }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+            .contentShape(Capsule())
+    }
+}
+
+extension ButtonStyle where Self == PillButtonStyle {
+    static var pill: PillButtonStyle { PillButtonStyle() }
+    static var pillProminent: PillButtonStyle { PillButtonStyle(prominent: true) }
+    static var pillLarge: PillButtonStyle { PillButtonStyle(prominent: true, large: true) }
+}
+
+/// A capsule with a 1 pt outline, drawn as two fills: a stroked capsule leaves ticks at its ends
+/// when the window is drawn into an image (`--snapshot`).
+struct OutlinedCapsule: View {
+    var border: Color
+    var body: some View {
+        ZStack {
+            Capsule().fill(border)
+            Capsule().fill(Style.surface).padding(1)
+        }
+    }
+}
+
+/// The floating bar at the bottom of a page, for its main action.
+struct FloatingBar<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(spacing: 12) { content }
+            .padding(.leading, 24)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
+            .background { OutlinedCapsule(border: Style.hairline) }
+            .shadow(color: .black.opacity(0.08), radius: 16, y: 4)
     }
 }
 
@@ -45,9 +198,9 @@ struct Badge: View {
     var color: Color
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .foregroundStyle(color)
             .background(color.opacity(0.14), in: Capsule())
             // A chip never wraps or squeezes: the text next to it truncates instead.
@@ -58,10 +211,10 @@ struct Badge: View {
 
 enum Layout {
     /// Past this width, lines get too long to read across: content is centred instead.
-    static let maxContentWidth: CGFloat = 1000
+    static let maxContentWidth: CGFloat = 880
 
     /// What an inset list is drawn on: its side margins get the same.
-    static let listBackground = Color(nsColor: .textBackgroundColor)
+    static let listBackground = Style.page
 
     static func sideMargin(for width: CGFloat) -> CGFloat { max(0, (width - maxContentWidth) / 2) }
 }
@@ -171,7 +324,7 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 40)).foregroundStyle(.tertiary)
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(Style.title(26))
             Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 380)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -185,7 +338,7 @@ struct SectionTitle: View {
     init(_ text: String, trailing: String? = nil) { self.text = text; self.trailing = trailing }
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text).font(.headline)
+            Text(text).font(Style.title(20))
             Spacer()
             if let trailing { Text(trailing).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
         }

@@ -43,6 +43,10 @@ struct TidyView: View {
                     : "No merged worktree, no stale build folder. Projects untouched for \(model.config.staleDays) days will show up here.")
         } else {
             List {
+                PageTitle("Tidy", subtitle: pageSubtitle)
+                    .padding(.horizontal, -10)  // in line with the group headings of the list
+                    .padding(.top, 12).padding(.bottom, 8)
+                    .listRowSeparator(.hidden)
                 if !model.staleExclusions.isEmpty {
                     Section {
                         ForEach(model.staleExclusions) { p in
@@ -56,30 +60,30 @@ struct TidyView: View {
                                 if model.busy.contains("backup:\(p.path)") {
                                     ProgressView().controlSize(.small)
                                 } else {
-                                    Button("Include again") { model.setBackup([p], excluded: false) }
+                                    Button("Include again") { model.setBackup([p], excluded: false) }.buttonStyle(.pill)
                                 }
                             }
                             .padding(.vertical, 2)
                         }
                     } header: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Excluded from backup but has local-only work").font(.headline).foregroundStyle(.primary)
+                            Text("Excluded from backup but has local-only work").font(Style.title(20)).foregroundStyle(.primary)
                             Text("These projects are left out of Time Machine, and now hold work their remote does not have.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.top, 18).padding(.bottom, 6)
                     }
                 }
                 if !safe.isEmpty {
                     Section {
-                        ForEach(safe) { CandidateRow(candidate: $0) }
+                        ForEach(safe) { CandidateRow(candidate: $0) }.listRowSeparator(.hidden)
                     } header: {
                         header("Safe to clean", "Merged work and regenerable folders. Nothing is lost.", safe)
                     }
                 }
                 if !review.isEmpty {
                     Section {
-                        ForEach(review) { CandidateRow(candidate: $0) }
+                        ForEach(review) { CandidateRow(candidate: $0) }.listRowSeparator(.hidden)
                     } header: {
                         header("Worth a look", "Only the worktree folder is removed; the branch and its commits stay.", review)
                     }
@@ -89,7 +93,7 @@ struct TidyView: View {
                         if shownDependencies.isEmpty {
                             Text("No folder matches these filters.").foregroundStyle(.secondary)
                         }
-                        ForEach(shownDependencies) { CandidateRow(candidate: $0) }
+                        ForEach(shownDependencies) { CandidateRow(candidate: $0) }.listRowSeparator(.hidden)
                     } header: {
                         dependenciesHeader
                     }
@@ -98,7 +102,7 @@ struct TidyView: View {
                     Section {
                         if let run = model.lastAutoRun {
                             HStack(spacing: 10) {
-                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).frame(width: 20)
+                                IconTile(symbol: "clock.arrow.circlepath")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Automatic tidy, \(run.date.formatted(date: .abbreviated, time: .shortened))")
                                     Text([run.note ?? "", run.result == "ok" ? "" : run.result].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -109,21 +113,23 @@ struct TidyView: View {
                             }
                             .padding(.vertical, 2)
                         }
-                        ForEach(model.deletedBranches.prefix(20)) { RestoreRow(entry: $0) }
+                        ForEach(model.deletedBranches.prefix(20)) { RestoreRow(entry: $0) }.listRowSeparator(.hidden)
                     } header: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Recently deleted").font(.headline).foregroundStyle(.primary)
+                            Text("Recently deleted").font(Style.title(20)).foregroundStyle(.primary)
                             Text("History: branches deleted by Balai. Restore recreates the branch at its last commit.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.top, 18).padding(.bottom, 6)
                     }
                 }
             }
-            .listStyle(.inset)
-            .padding(.horizontal, margin)
-            .background(Layout.listBackground)
-            .safeAreaInset(edge: .bottom) { footer(margin: margin) }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 30)
+            .padding(.horizontal, margin + 14)
+            .background(Style.page)
+            .safeAreaInset(edge: .bottom) { footer.padding(.bottom, 18).padding(.top, 6) }
             .confirmationDialog(
                 "Clean \(chosen.count) item\(chosen.count == 1 ? "" : "s") (\(formatBytes(model.selectedBytes)))?",
                 isPresented: $confirming
@@ -141,8 +147,8 @@ struct TidyView: View {
         let bytes = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
         return HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(.primary)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(Style.title(20)).foregroundStyle(.primary)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             // Branches weigh nothing: no "0 bytes" next to them.
@@ -150,9 +156,9 @@ struct TidyView: View {
             Button(all ? "Select none" : "Select all") {
                 if all { model.selected.subtract(ids) } else { model.selected.formUnion(ids) }
             }
-            .buttonStyle(.link)
+            .buttonStyle(.pill)
         }
-        .padding(.vertical, 4)
+        .padding(.top, 18).padding(.bottom, 6)
     }
 
     private var dependenciesHeader: some View {
@@ -163,9 +169,9 @@ struct TidyView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Dependencies and build folders").font(.headline).foregroundStyle(.primary)
+                    Text("Dependencies and build folders").font(Style.title(20)).foregroundStyle(.primary)
                     Text("node_modules, .next, target, .venv… of projects and worktrees you are still using. Nothing else is touched; reinstall or rebuild before working there again.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(formatBytes(dependencies.reduce(0) { $0 + $1.sizeBytes })).monospacedDigit().foregroundStyle(.secondary)
@@ -192,35 +198,37 @@ struct TidyView: View {
                 Button(allShown ? "Select none" : "Select all shown") {
                     if allShown { model.selected.subtract(ids) } else { model.selected.formUnion(ids) }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.pill)
                 .disabled(ids.isEmpty)
                 .help("Folders marked “in use” are left out; tick them by hand if you mean it.")
             }
             .font(.callout)
         }
-        .padding(.vertical, 4)
+        .padding(.top, 18).padding(.bottom, 6)
     }
 
-    private func footer(margin: CGFloat) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chosen.isEmpty ? "Nothing selected" : "\(chosen.count) selected").fontWeight(.medium)
+    private var pageSubtitle: String {
+        let safeBytes = safe.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        return safe.isEmpty ? "Nothing is safe to clean right now." : "\(formatBytes(safeBytes)) safe to clean, nothing lost."
+    }
+
+    private var footer: some View {
+        FloatingBar {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(chosen.isEmpty ? "Nothing selected" : "\(chosen.count) selected").font(.body.weight(.medium))
                 Text(chosen.isEmpty ? "Tick what should go." : "You confirm before anything is deleted.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 24)
             if !model.busy.isEmpty { ProgressView().controlSize(.small) }
             // The amount is on the button: what the click frees.
             Button(model.selectedBytes > 0 ? "Coup de balai · \(formatBytes(model.selectedBytes))" : "Coup de balai !") { confirming = true }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(.pillLarge)
                 .monospacedDigit()
                 .disabled(chosen.isEmpty || !model.busy.isEmpty)
         }
-        .padding(.horizontal, 20 + margin)
-        .padding(.vertical, 12)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .frame(maxWidth: 640)
+        .padding(.horizontal, 24)
     }
 }
 
@@ -230,7 +238,7 @@ struct RestoreRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrow.uturn.backward").foregroundStyle(.secondary).frame(width: 20)
+            IconTile(symbol: "arrow.uturn.backward")
             VStack(alignment: .leading, spacing: 2) {
                 Text("\((entry.repo as NSString).lastPathComponent) · \(entry.branch ?? "?")").lineLimit(1).truncationMode(.middle)
                 Text("deleted \(relativeAge(entry.date)) · \(entry.tip.map { String($0.prefix(7)) } ?? "?")")
@@ -241,7 +249,7 @@ struct RestoreRow: View {
             if model.busy.contains("restore:\(entry.id)") {
                 ProgressView().controlSize(.small)
             } else {
-                Button("Restore") { model.restore(entry) }
+                Button("Restore") { model.restore(entry) }.buttonStyle(.pill)
             }
         }
         .padding(.vertical, 2)
@@ -257,6 +265,14 @@ struct CandidateRow: View {
         case .worktree: return "arrow.triangle.branch"
         case .branch: return "tag"
         case .artifact: return "shippingbox"
+        }
+    }
+
+    private var tint: Color {
+        switch candidate.confidence {
+        case .safe: return candidate.kind == .artifact ? .blue : .green
+        case .review: return .orange
+        case .dependencies: return .purple
         }
     }
 
@@ -302,10 +318,10 @@ struct CandidateRow: View {
                 }))
             .toggleStyle(.checkbox)
             .labelsHidden()
-            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 20)
+            IconTile(symbol: icon, tint: tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).lineLimit(1).truncationMode(.middle)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .help(Paths.tilde(candidate.path))
             Spacer()
@@ -317,9 +333,9 @@ struct CandidateRow: View {
                     .help("This checkout was worked in today. Deleting the folder forces a reinstall or a full rebuild, maybe in the middle of an agent's work.")
             }
             if model.busy.contains(candidate.id) { ProgressView().controlSize(.small) }
-            SizeText(bytes: candidate.sizeBytes)
+            SizeText(bytes: candidate.sizeBytes).foregroundStyle(.secondary).frame(minWidth: 70, alignment: .trailing)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 5)
         .contextMenu {
             Button("Reveal in Finder") { reveal(candidate.path) }
             Button("Copy Path") { copyToClipboard(candidate.path) }
