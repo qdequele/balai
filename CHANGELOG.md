@@ -13,6 +13,13 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 - Free disk space and the last scan are now at the bottom of the sidebar, in place of the status bar.
 - A new app icon: a straw broom sweeping, on a dark tile.
 
+### Fixed
+- Cleaning acted on the verdicts of the last scan, which in the app can be hours old. Each item is now checked again
+  right before it goes, in the app, `balai clean`, the MCP server and automatic tidying alike: a worktree or branch with
+  new commits, a worktree worked on since the scan, or a worktree or checkout where a process started since is kept,
+  with "rescan to see it again". Before, a branch with commits made after the scan could be deleted with
+  `git branch -D` (the journal still let `balai undo` bring it back).
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

@@ -176,10 +176,7 @@ struct ProjectDetail: View {
                             isPresented: Binding(get: { pendingBranch != nil }, set: { if !$0 { pendingBranch = nil } }),
                             presenting: pendingBranch) { b in
             Button("Delete branch", role: .destructive) {
-                model.clean([Candidate(
-                    id: "branch:\(project.path)#\(b.name)", kind: .branch, confidence: .safe, title: b.name,
-                    detail: b.reason, projectName: project.name, repoPath: project.path, path: project.path,
-                    branch: b.name, sizeBytes: 0, deleteBranch: true, forceDeleteBranch: b.branchFullyMerged)])
+                model.clean([Candidates.branch(b, of: project)])
             }
         } message: { b in
             Text("Only the local branch is deleted: \(b.reason). Nothing unmerged is lost.")
@@ -283,12 +280,7 @@ struct ProjectDetail: View {
     }
 
     private func candidate(for w: Worktree) -> Candidate {
-        Candidate(
-            id: "worktree:\(w.path)", kind: .worktree, confidence: w.verdict == .done ? .safe : .review,
-            title: w.branch ?? w.name, detail: w.reason, projectName: project.name, repoPath: project.path,
-            path: w.path, branch: w.branch, sizeBytes: w.sizeBytes,
-            deleteBranch: w.verdict == .done && w.branch != nil, forceDeleteBranch: w.branchFullyMerged,
-            isPrunable: w.verdict == .prunable)
+        Candidates.worktree(w, of: project, confidence: w.verdict == .done ? .safe : .review)
     }
 
     /// Two lines, so the name keeps the width: name, size and remove; then the state and the dependencies.

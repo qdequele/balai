@@ -31,6 +31,14 @@ How things are removed:
   hand, and the confirmation states separately how many folders, worktrees and branches will go.
 - `balai clean` rescans before acting and asks for confirmation unless `--yes` is passed.
 
+**Checked again right before acting.** The app can clean from a scan made hours ago, and the MCP server from one up to
+10 minutes old, while an agent keeps working. Just before each item goes (`Recheck` in `Cleanup.swift`, used by the
+app, the CLI, the MCP server and automatic tidying), it is kept, with "rescan to see it again", when:
+
+- the worktree's HEAD or the branch is no longer the commit the scan saw (`git branch -D` would drop the new commits);
+- the worktree was worked on since the scan (commit date, index, HEAD or reflog newer than the scan saw);
+- a running process now has its working directory inside the worktree.
+
 ## Journal and undo
 
 Before any worktree removal or branch deletion, a line is appended to `~/Library/Logs/balai/actions.jsonl`
@@ -62,6 +70,9 @@ can.
   clean". Every other one, in main checkouts and worktrees alike, is listed under "Dependencies and build folders":
   never preselected, filterable by kind and age, and "select all shown" skips folders of a checkout where a process is
   running ("in use"). Deleting them keeps the checkout, its branch and its uncommitted work.
+- Right before a folder is deleted, the processes are listed again: a folder whose checkout was not "in use" at the
+  scan but now has a process working in it (a dev server started since) is kept. Agents in worktrees nested in the
+  checkout do not count for the checkout's own folders.
 - "Clean everything" on the Overview takes what is under "Safe to clean" plus the dependency and build folders that are
   not "in use", after a confirmation that counts what goes and what is left alone. It never takes worktrees that are
   "Worth a look", folders in use, or machine-wide caches, and it deletes through the same `Cleaner` as the rest.

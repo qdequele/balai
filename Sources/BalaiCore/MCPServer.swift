@@ -38,7 +38,7 @@ public final class MCPServer {
         tool("list_caches",
              "Machine-wide caches with their size: package manager stores, build caches, Docker images and build cache, test browsers, agent session history."),
         tool("clean",
-             "Remove items returned by `cleanup_candidates` (by id) or caches from `list_caches` (as `cache:<id>`). Dry run by default. Worktrees are removed without --force, so uncommitted work is never lost; only regenerable folders are deleted. Ask the user before calling with dry_run=false.",
+             "Remove items returned by `cleanup_candidates` (by id) or caches from `list_caches` (as `cache:<id>`). Dry run by default. Worktrees are removed without --force, so uncommitted work is never lost; only regenerable folders are deleted. Each item is checked again right before it is removed: one with new commits, recent work or a newly started process inside is kept (rescan with `cleanup_candidates` refresh=true to see it again). Ask the user before calling with dry_run=false.",
              ["ids": ["type": "array", "items": ["type": "string"], "description": "Candidate ids, or `cache:<id>`."],
               "dry_run": ["type": "boolean", "description": "Default true: only report what would happen."],
               "confirm_images": ["type": "boolean", "description": "Required (true), with dry_run=false, to remove Docker images (`cache:docker-images`, `cache:docker-old-builds`). Show the dry run's image list to the user first."]],
@@ -156,6 +156,7 @@ public final class MCPServer {
             let candidates = scan.map { Candidates.compute($0, config: config) } ?? []
             var results: [[String: Any]] = []
             var freed: Int64 = 0
+            let recheck = Recheck()
             for id in ids {
                 if id.hasPrefix("cache:") {
                     guard let entry = caches.first(where: { "cache:\($0.id)" == id }) else {
@@ -196,7 +197,7 @@ public final class MCPServer {
                     d["would_free"] = formatBytes(c.sizeBytes)
                     results.append(d)
                 } else {
-                    let o = Cleaner.clean(c)
+                    let o = Cleaner.clean(c, recheck: recheck)
                     freed += o.freedBytes
                     results.append(["id": id, "ok": o.ok, "freed": formatBytes(o.freedBytes), "message": o.message])
                 }

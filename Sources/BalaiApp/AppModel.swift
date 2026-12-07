@@ -389,8 +389,9 @@ final class AppModel: ObservableObject {
             let before = Tally.load().totalBytes
             var freed: Int64 = 0
             var failures: [String] = []
+            let recheck = Recheck()  // the scan may be hours old: each item is checked again just before
             for item in items {
-                let outcome = await background { Cleaner.clean(item) }
+                let outcome = await background { Cleaner.clean(item, recheck: recheck) }
                 busy.remove(item.id)
                 if outcome.ok {
                     freed += outcome.freedBytes
@@ -414,10 +415,12 @@ final class AppModel: ObservableObject {
     }
 
     func delete(_ artifact: Artifact, in project: Project) {
-        clean([Candidate(
+        var c = Candidate(
             id: "artifact:\(artifact.path)", kind: .artifact, confidence: .safe, title: Paths.tilde(artifact.path),
             detail: "", projectName: project.name, repoPath: project.path, path: artifact.path, branch: nil,
-            sizeBytes: artifact.sizeBytes)])
+            sizeBytes: artifact.sizeBytes)
+        c.ownerPath = project.path; c.inUse = project.processInside ?? false
+        clean([c])
     }
 
     /// Deletes the regenerable folders inside these worktrees; the worktrees, their
