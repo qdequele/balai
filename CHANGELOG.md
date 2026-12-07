@@ -4,6 +4,8 @@ All notable changes to Balai (called Range ta chambre until 0.3.0). Versions fol
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-07
+
 ### Fixed
 - Cleaning acted on the verdicts of the last scan, which in the app can be hours old. Each item is now checked again
   right before it goes, in the app, `balai clean`, the MCP server and automatic tidying alike: a worktree or branch with
