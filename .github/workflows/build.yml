@@ -248,10 +248,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      checks: write  # to vouch for the changelog commit, see "Stamp the changelog and tag"
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
+      # The check main requires (a ruleset on the repository). Keep it equal to the name of the build job.
+      REQUIRED_CHECK: Build the Mac app
     steps:
       - uses: actions/checkout@v7
       # Automatic releases: move the "Unreleased" entries under the new version, commit that to main and tag it.
@@ -280,8 +283,21 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Release $TAG" CHANGELOG.md
           git tag "$TAG"
-          # Both or neither: if main moved in the meantime, nothing is pushed and the newer run takes over.
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+          # main only takes commits whose build passed, and GitHub Actions cannot be exempted from that rule. This
+          # commit is the one this run built plus the stamped CHANGELOG.md, so the run vouches for it: the commit
+          # goes to a branch of its own first, because a check can only be attached to a commit GitHub has.
+          stamp_branch="release-stamp/$TAG"
+          git push --force origin "HEAD:refs/heads/$stamp_branch"
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name="$REQUIRED_CHECK" -f head_sha="$(git rev-parse HEAD)" \
+            -f status=completed -f conclusion=success \
+            -f "output[title]=Changelog stamp for $TAG" \
+            -f "output[summary]=$GITHUB_SHA, which this run built, plus the stamped CHANGELOG.md." > /dev/null
+          # All or nothing: if main moved in the meantime, nothing is pushed and the newer run takes over.
+          if ! git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG" ":refs/heads/$stamp_branch"; then
+            git push origin ":refs/heads/$stamp_branch" || true
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         if: steps.tag.outputs.skip != 'true'
         with:

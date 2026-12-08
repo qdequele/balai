@@ -104,7 +104,9 @@ builds it:
    `Changed`, `Removed` or `Deprecated` section, a patch bump otherwise (only `Fixed` or `Security`).
 2. **Build**, with that version, signed for Sparkle.
 3. **Stamp and tag.** The "Unreleased" entries move under `## [X.Y.Z] - <date>`, CI commits that to `main` as
-   "Release vX.Y.Z" and tags it `vX.Y.Z`. That push starts no new run.
+   "Release vX.Y.Z" and tags it `vX.Y.Z`. That push starts no new run. `main` only takes commits whose build
+   passed (see [Rules on `main`](#rules-on-main)), so the run first marks this commit as built: it is the commit it
+   built plus the stamped changelog.
 4. **Publish** the GitHub release; installed apps then update themselves.
 
 So to ship a change, add its entry under "Unreleased" in the pull request and merge. A merge without entries
@@ -112,11 +114,17 @@ So to ship a change, add its entry under "Unreleased" in the pull request and me
 when `main` has moved on before a run reaches step 3, that run stops there and the run for the newest commit releases
 everything. If publishing fails after the tag was pushed, re-run the failed job: it carries on from the tag.
 
-To choose the version yourself (a major version, say), do step 3 by hand, which releases the same way:
+To choose the version yourself (a major version, say), do step 3 by hand. Stamp the changelog in a pull request,
+which releases nothing when merged since "Unreleased" is then empty:
 
 ```sh
 scripts/changelog.sh stamp X.Y.Z && git commit -m "Release vX.Y.Z" CHANGELOG.md
-git tag vX.Y.Z && git push origin main vX.Y.Z
+```
+
+Then tag the merged commit, which releases the same way:
+
+```sh
+git fetch origin main && git tag vX.Y.Z origin/main && git push origin vX.Y.Z
 ```
 
 The release build refuses to run without `sparkle-public-key.txt` and the `SPARKLE_PRIVATE_KEY` secret. It bundles a
@@ -127,6 +135,14 @@ disk image has no arranged window: laying out icons needs Finder automation, whi
 
 If the private key is lost, no update that existing installs accept can be signed: make a new key pair, release with
 the new public key, and ask users to install that release by hand once. If it leaks, do the same immediately.
+
+### Rules on `main`
+
+A ruleset on the repository ("main: build must pass") only lets a commit onto `main` once the "Build the Mac app"
+check has passed on it. That is what makes auto-merge wait for CI on a pull request, and it also refuses a direct
+push of a commit that was never built. Nobody is exempt, and GitHub does not let a ruleset exempt GitHub Actions,
+which is why the release job vouches for its changelog commit (step 3 above). The ruleset names the check: if the
+build job is renamed in `build.yml`, rename it in the ruleset and in `REQUIRED_CHECK` too.
 
 ### Developer ID signing and notarization
 
